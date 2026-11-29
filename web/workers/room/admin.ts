@@ -61,6 +61,8 @@ export interface AdminUserListEntry {
   role: Role;
   created_at: number;
   banned_at: number | null;
+  /** True for an AI player account. Admin-only: no public endpoint says so. */
+  is_bot: boolean;
 }
 
 /** Milliseconds a `live_rooms` row's `last_seen` may lag before the sweep
@@ -213,6 +215,7 @@ function rowToUser(row: Record<string, unknown>): StoredUser {
     username: String(row.username ?? ''),
     pwHash: String(row.pw_hash ?? ''),
     role: roleOf(row.role),
+    isBot: row.role === 'bot',
     createdAt: num(row.created_at),
     bannedAt: numOrNull(row.banned_at),
   };
@@ -430,6 +433,7 @@ function toUserListEntry(u: StoredUser): AdminUserListEntry {
     role: u.role,
     created_at: u.createdAt,
     banned_at: u.bannedAt,
+    is_bot: u.isBot === true,
   };
 }
 
@@ -492,6 +496,7 @@ async function handleSetRole(
 
   const target = await authStore.findUserById(userId);
   if (!target) return json({ error: 'user not found' }, 404);
+  if (target.isBot) return json({ error: 'AI players have no role to change' }, 400);
 
   // Refuse to demote yourself: that would lock you out of the dashboard.
   if (target.id === me.id && body.role !== 'admin') {

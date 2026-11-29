@@ -17,7 +17,7 @@ import {
 import { BOT_ANSWER_DELAY_MAX_MS, botAnswer, levelForElo, planBuzz, seededRandom } from '../bots';
 import { BOT_ROSTER } from '../botRoster';
 import { simulateBotMatches } from '../botActivity';
-import { pickBotNear } from '../botStore';
+import { BOT_CEILING_MARGIN, botCeilingPlan, pickBotNear } from '../botStore';
 import { buildSchedule } from '../../../src/engine/pacing';
 
 const WORDS = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen'.split(' ');
@@ -210,5 +210,38 @@ describe('bot activity', () => {
     expect(pick?.userId).toBe(closest?.userId);
     const busy = new Set([closest!.userId]);
     expect(pickBotNear(bots, 2400, busy, () => 0, 1)?.userId).not.toBe(closest?.userId);
+  });
+});
+
+describe('bot ceiling', () => {
+  const bots = [
+    { userId: 1, elo: 218 },
+    { userId: 2, elo: 900 },
+    { userId: 3, elo: 2434 },
+  ];
+
+  it('does nothing while every bot is under the top human', () => {
+    expect(botCeilingPlan(bots, 2500)).toEqual([]);
+    expect(botCeilingPlan(bots, null)).toEqual([]);
+  });
+
+  it('rescales so the best bot sits just under the top human, keeping order', () => {
+    const plan = botCeilingPlan(bots, 520);
+    const after = new Map(bots.map((b) => [b.userId, b.elo]));
+    for (const p of plan) after.set(p.userId, p.elo);
+    expect(after.get(3)).toBe(520 - BOT_CEILING_MARGIN);
+    expect(after.get(1)! < after.get(2)!).toBe(true);
+    expect(after.get(2)! < after.get(3)!).toBe(true);
+    expect(Math.max(...after.values())).toBeLessThan(520);
+  });
+
+  it('a tie with the top human is not allowed either', () => {
+    const plan = botCeilingPlan([{ userId: 9, elo: 400 }], 400);
+    expect(plan[0]?.elo).toBeLessThan(400);
+  });
+
+  it('still works when the top human is below every bot', () => {
+    const plan = botCeilingPlan(bots, 150);
+    expect(plan.every((p) => p.elo >= 100 && p.elo < 150)).toBe(true);
   });
 });

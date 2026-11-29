@@ -66,7 +66,7 @@ import { handleTts, type TtsAi } from './tts';
 import { d1ProfileStore, handleProfiles } from './profile';
 import { USER_ID_HEADER } from './room';
 import { requireUser } from './auth';
-import { d1BotStore } from './botStore';
+import { d1BotStore, ensureBotCeiling } from './botStore';
 import { simulateBotMatches } from './botActivity';
 
 export { Room };
@@ -267,6 +267,8 @@ export default {
 
     // ELO ratings + leaderboard. Reuses the auth store for session resolution.
     if (url.pathname.startsWith('/api/ratings') || url.pathname === '/api/leaderboard') {
+      // Bots always rank under the top human (so God is always a human).
+      await ensureBotCeiling(env.DB).catch((err) => console.error('bot ceiling failed', err));
       const authStore = d1Store(env.DB);
       const ratingStore = d1RatingStore(env.DB);
       const response = await handleRatings(
@@ -284,6 +286,9 @@ export default {
       url.pathname === '/api/tags' ||
       url.pathname.startsWith('/api/profile/')
     ) {
+      if (url.pathname.startsWith('/api/profile/')) {
+        await ensureBotCeiling(env.DB).catch((err) => console.error('bot ceiling failed', err));
+      }
       const response = await handleProfiles(
         request,
         d1Store(env.DB),
@@ -359,5 +364,6 @@ export default {
         console.error('bot activity match failed', err);
       }
     }
+    await ensureBotCeiling(env.DB);
   },
 };

@@ -27,6 +27,8 @@ export interface AdminUser {
   role: AuthRole;
   created_at: number;
   banned_at: number | null;
+  /** AI player account. Only the admin dashboard ever learns this. */
+  is_bot?: boolean;
 }
 
 export interface AdminUserList {

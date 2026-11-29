@@ -42,7 +42,7 @@ import {
 } from './engine';
 import type { ClientMessage, ServerMessage, Side } from './protocol';
 import { levelForElo, type BotLevel } from './bots';
-import { d1BotStore } from './botStore';
+import { d1BotStore, ensureBotCeiling } from './botStore';
 import { IDLE_TEARDOWN_MS, toRoomQuestion } from './protocol';
 import { judge } from '../../src/engine/judge';
 import { buildSchedule } from '../../src/engine/pacing';
@@ -194,7 +194,8 @@ export class Room implements DurableObject {
         const side: Side | undefined = b.side === 'a' || b.side === 'b' ? b.side : undefined;
         const userId = Number(b.userId) || undefined;
         const level: BotLevel = levelForElo(Number(b.elo) || 400);
-        const id = `bot-${userId ?? side ?? Object.keys(this.room.players).length}`;
+        // A random id like any browser's, so nothing on the wire says "bot".
+        const id = crypto.randomUUID();
         addBot(this.room, id, String(b.name ?? 'player').slice(0, 32), level, Date.now(), side, userId);
       }
       await this.ctx.storage.put('room', this.room);
@@ -430,6 +431,12 @@ export class Room implements DurableObject {
     if (!this.env.DB) return;
     const match = this.room.match;
     if (!match || !isMatchOver(this.room)) return;
+    await this.reportMatchResult(match, now);
+    await ensureBotCeiling(this.env.DB).catch((err) => console.error('bot ceiling failed', err));
+  }
+
+  private async reportMatchResult(match: NonNullable<RoomState['match']>, now: number): Promise<void> {
+    if (!this.env.DB) return;
     const { a, b } = match.sideScores;
 
     if (match.kind === 'quickplay') {

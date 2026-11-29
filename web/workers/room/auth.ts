@@ -32,6 +32,8 @@ export interface StoredUser {
   role: Role;
   createdAt: number;
   bannedAt: number | null;
+  /** An AI player account (users.role = 'bot'). Only admins ever see this. */
+  isBot?: boolean;
 }
 
 export interface PublicUser {
@@ -168,6 +170,7 @@ export function d1Store(db: D1Database): AuthStore {
         username: String(row.username),
         pwHash: String(row.pw_hash),
         role: roleOf(row.role),
+        isBot: row.role === 'bot',
         createdAt: num(row.created_at),
         bannedAt: row.banned_at == null ? null : num(row.banned_at),
       };
@@ -186,6 +189,7 @@ export function d1Store(db: D1Database): AuthStore {
         username: String(row.username),
         pwHash: String(row.pw_hash),
         role: roleOf(row.role),
+        isBot: row.role === 'bot',
         createdAt: num(row.created_at),
         bannedAt: row.banned_at == null ? null : num(row.banned_at),
       };

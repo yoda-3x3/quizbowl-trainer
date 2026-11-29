@@ -158,12 +158,26 @@ function UserRow({
         <div>
           <strong>{user.username}</strong>
           {self ? <span className="tiny muted"> (you)</span> : null}
+          {user.is_bot ? (
+            <span
+              className="tiny"
+              style={{
+                marginLeft: 6,
+                padding: '1px 6px',
+                borderRadius: 999,
+                border: '1px solid var(--line)',
+              }}
+            >
+              AI player
+            </span>
+          ) : null}
         </div>
         <div className="tiny muted">
           id {user.id}
           {user.banned_at != null ? ' / banned' : ''}
         </div>
       </div>
+      {user.is_bot ? null : (
       <label className="tiny muted" style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
         role
         <select
@@ -177,6 +191,7 @@ function UserRow({
           <option value="admin">admin</option>
         </select>
       </label>
+      )}
       <RankEditor userId={user.id} disabled={busy} />
       {user.banned_at != null ? (
         <Button small variant="ghost" disabled={busy} onClick={onUnban}>
