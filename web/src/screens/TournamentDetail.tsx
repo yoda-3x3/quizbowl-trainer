@@ -131,6 +131,7 @@ export default function TournamentDetail({ id, onExit }: TournamentDetailProps) 
         tournamentId={tournament.id}
         isCreator={isCreator}
         tournamentOpen={tournament.state === 'open'}
+        onPlayersChanged={() => void handle.refresh()}
       />
 
       {tournament.state === 'open' ? (

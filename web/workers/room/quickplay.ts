@@ -20,6 +20,13 @@
 import { requireUser, type AuthStore, type RequestContext } from './auth';
 import { recordMatchResult, type RatingStore } from './ratings';
 import { makeRoomCode } from './protocol';
+import { pickBotNear, type BotAccount, type BotStore } from './botStore';
+
+/**
+ * How long a player waits alone in the public queue before an AI opponent
+ * (a bot account near their ELO, see bots.ts) takes the other seat.
+ */
+export const BOT_BACKFILL_MS = 12_000;
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -65,6 +72,8 @@ export interface QuickPlayStore {
   enqueue(userId: number, joinedAt: number): Promise<void>;
   dequeue(userId: number): Promise<void>;
   isQueued(userId: number): Promise<boolean>;
+  /** When `userId` joined the queue, or null if they are not queued. */
+  queuedAt(userId: number): Promise<number | null>;
   createMatch(row: NewQuickPlayMatch): Promise<number>;
   getMatch(id: number): Promise<QuickPlayMatchRow | null>;
   getMatchByInviteCode(code: string): Promise<QuickPlayMatchRow | null>;
@@ -91,6 +100,8 @@ export interface QuickPlayRoomOpener {
       entrantAKey: string;
       entrantBKey: string;
       regulationTossups: number;
+      /** AI entrants for the room to seat (see bots.ts). */
+      bots?: Array<{ side: 'a' | 'b'; userId: number; name: string; elo: number }>;
     },
   ): Promise<void>;
 }
@@ -172,6 +183,14 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
         .bind(userId)
         .first();
       return row !== null;
+    },
+
+    async queuedAt(userId) {
+      const row = await db
+        .prepare('SELECT joined_at FROM quickplay_queue WHERE user_id = ?')
+        .bind(userId)
+        .first<{ joined_at: number }>();
+      return row ? num(row.joined_at) : null;
     },
 
     async createMatch(r) {
@@ -316,6 +335,45 @@ export async function joinQueue(
   return { status: 'matched', match };
 }
 
+/**
+ * Nobody else is queuing: once `userId` has waited BOT_BACKFILL_MS, seat a
+ * bot near their ELO and start a rated public match, exactly like a human
+ * pairing (the bot is entrant B). Returns null while it is still too soon,
+ * or when there are no bots at all.
+ */
+export async function backfillWithBot(
+  store: QuickPlayStore,
+  botStore: BotStore,
+  userId: number,
+  now: number,
+  rand: () => number = Math.random,
+): Promise<QuickPlayMatchRow | null> {
+  const joinedAt = await store.queuedAt(userId);
+  if (joinedAt === null || now - joinedAt < BOT_BACKFILL_MS) return null;
+  const [bots, busy, elo] = await Promise.all([
+    botStore.listBots(),
+    botStore.busyBotIds(),
+    botStore.eloOf(userId),
+  ]);
+  const bot: BotAccount | null = pickBotNear(bots, elo, busy, rand);
+  if (!bot) return null;
+  await store.dequeue(userId);
+  const id = await store.createMatch({
+    kind: 'public',
+    rated: true,
+    inviteCode: null,
+    entrantAUserId: userId,
+    entrantBUserId: bot.userId,
+    winnerUserId: null,
+    state: 'ready',
+    regulationTossups: REGULATION_TOSSUPS_DEFAULT,
+    roomCode: null,
+    createdAt: now,
+    finishedAt: null,
+  });
+  return store.getMatch(id);
+}
+
 /** True if `userId` is a participant in `match` (either entrant). */
 export function isParticipant(match: QuickPlayMatchRow, userId: number): boolean {
   return match.entrantAUserId === userId || match.entrantBUserId === userId;
@@ -389,6 +447,7 @@ export async function openMatchRoom(
   store: QuickPlayStore,
   opener: QuickPlayRoomOpener,
   match: QuickPlayMatchRow,
+  botStore?: BotStore,
 ): Promise<string> {
   if (match.roomCode) return match.roomCode;
   if (match.state !== 'ready' || match.entrantBUserId === null) {
@@ -396,11 +455,20 @@ export async function openMatchRoom(
   }
   const code = makeRoomCode();
   await store.updateMatch(match.id, { roomCode: code });
+  const entrantB = match.entrantBUserId;
+  const found = botStore ? await botStore.findBots([match.entrantAUserId, entrantB]) : [];
+  const bots = found.map((b) => ({
+    side: (b.userId === match.entrantAUserId ? 'a' : 'b') as 'a' | 'b',
+    userId: b.userId,
+    name: b.username,
+    elo: b.elo,
+  }));
   await opener.attach(code, {
     matchId: match.id,
     entrantAKey: entrantKey(match.entrantAUserId),
-    entrantBKey: entrantKey(match.entrantBUserId),
+    entrantBKey: entrantKey(entrantB),
     regulationTossups: match.regulationTossups,
+    ...(bots.length > 0 ? { bots } : {}),
   });
   return code;
 }
@@ -482,12 +550,13 @@ async function handleQueueJoin(
   store: QuickPlayStore,
   opener: QuickPlayRoomOpener,
   ctx: RequestContext,
+  botStore?: BotStore,
 ): Promise<Response> {
   const me = await requireUser(request, authStore, ctx.now);
   if (!me) return json({ error: 'not signed in' }, 401);
   const result = await joinQueue(store, me.id, ctx.now);
   if (result.status === 'queued') return json({ status: 'queued' });
-  const roomCode = await openMatchRoom(store, opener, result.match);
+  const roomCode = await openMatchRoom(store, opener, result.match, botStore);
   return json({
     status: 'matched',
     match: toMatchPublic({ ...result.match, roomCode }, me.id),
@@ -512,11 +581,17 @@ async function handleQueueStatus(
   store: QuickPlayStore,
   opener: QuickPlayRoomOpener,
   ctx: RequestContext,
+  botStore?: BotStore,
 ): Promise<Response> {
   const me = await requireUser(request, authStore, ctx.now);
   if (!me) return json({ error: 'not signed in' }, 401);
   const queued = await store.isQueued(me.id);
-  if (queued) return json({ queued, match: null });
+  if (queued) {
+    const botMatch = botStore ? await backfillWithBot(store, botStore, me.id, ctx.now) : null;
+    if (!botMatch) return json({ queued, match: null });
+    const roomCode = await openMatchRoom(store, opener, botMatch, botStore);
+    return json({ queued: false, match: toMatchPublic({ ...botMatch, roomCode }, me.id) });
+  }
 
   // Not queued — either never queued, or just got matched by someone else's
   // join. Either way, surface the active match (if any) so the waiting
@@ -525,7 +600,7 @@ async function handleQueueStatus(
   // redeemed.
   const match = await store.getActiveMatchFor(me.id);
   if (!match || match.state !== 'ready') return json({ queued, match: null });
-  const roomCode = await openMatchRoom(store, opener, match);
+  const roomCode = await openMatchRoom(store, opener, match, botStore);
   return json({ queued, match: toMatchPublic({ ...match, roomCode }, me.id) });
 }
 
@@ -594,6 +669,7 @@ export async function handleQuickPlay(
   store: QuickPlayStore,
   ctx: RequestContext,
   opener: QuickPlayRoomOpener = NOOP_ROOM_OPENER,
+  botStore?: BotStore,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -605,7 +681,7 @@ export async function handleQuickPlay(
 
   if (section === 'queue' && sub === undefined) {
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
-    return handleQueueJoin(request, authStore, store, opener, ctx);
+    return handleQueueJoin(request, authStore, store, opener, ctx, botStore);
   }
   if (section === 'queue' && sub === 'leave' && parts.length === 2) {
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
@@ -613,7 +689,7 @@ export async function handleQuickPlay(
   }
   if (section === 'queue' && sub === 'status' && parts.length === 2) {
     if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
-    return handleQueueStatus(request, authStore, store, opener, ctx);
+    return handleQueueStatus(request, authStore, store, opener, ctx, botStore);
   }
   if (section === 'private' && sub === undefined) {
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);

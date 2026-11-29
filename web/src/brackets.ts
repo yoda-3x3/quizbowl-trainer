@@ -74,6 +74,24 @@ export async function createBracket(tournamentId: number, input: CreateBracketIn
   return body.bracket;
 }
 
+/** TD only, before seeding: add `count` AI players near the field's ELO. */
+export async function addBracketBots(
+  tournamentId: number,
+  count: number,
+): Promise<Array<{ user_id: number; username: string; elo: number }>> {
+  const body = await postJson<{ added: Array<{ user_id: number; username: string; elo: number }> }>(
+    `/api/tournaments/${tournamentId}/bracket/bots`,
+    { count },
+  );
+  return body.added;
+}
+
+/** A solo 8-player bracket against AI opponents that get harder each round. */
+export async function startGauntlet(): Promise<number> {
+  const body = await postJson<{ tournament_id: number }>('/api/tournaments/gauntlet', {});
+  return body.tournament_id;
+}
+
 export async function recordBracketResult(
   tournamentId: number,
   matchId: number,

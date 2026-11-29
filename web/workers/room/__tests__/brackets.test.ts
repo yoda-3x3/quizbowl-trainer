@@ -43,6 +43,7 @@ import {
   type NewBracketMatch,
 } from '../brackets';
 import { type RatingRow, type RatingStore } from '../ratings';
+import type { BotAccount, BotStore } from '../botStore';
 
 // ---------------------------------------------------------------------------
 // In-memory stores
@@ -753,5 +754,122 @@ describe('handleOpenMatchRoom', () => {
       ctx(),
     );
     expect(res?.status).toBe(400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bots in brackets
+// ---------------------------------------------------------------------------
+
+async function addBotAccounts(w: World, elos: number[]): Promise<{ bots: BotAccount[]; botStore: BotStore }> {
+  const bots: BotAccount[] = [];
+  for (const [i, elo] of elos.entries()) {
+    const id = await w.authStore.createUser(`bot_${i}`, '!', 'user' as Role, NOW);
+    bots.push({ userId: id, username: `bot_${i}`, elo });
+  }
+  const botStore: BotStore = {
+    async findBots(ids) {
+      return bots.filter((b) => ids.includes(b.userId));
+    },
+    async listBots() {
+      return bots;
+    },
+    async eloOf() {
+      return 400;
+    },
+    async busyBotIds() {
+      return new Set();
+    },
+  };
+  return { bots, botStore };
+}
+
+describe('bots in brackets', () => {
+  it('the TD fills an open tournament with bots', async () => {
+    const w = await seedOpenTournament(1);
+    const { botStore } = await addBotAccounts(w, [300, 400, 500, 600, 700, 800]);
+    const res = await handleBrackets(
+      req('POST', `/api/tournaments/${w.tournamentId}/bracket/bots`, { count: 2 }, w.hostCookie),
+      w.authStore, w.tStore, w.bStore, w.ratingStore, ctx(), new SpyOpener(), botStore,
+    );
+    expect(res?.status).toBe(200);
+    const body = (await res?.json()) as { added: unknown[] };
+    expect(body.added).toHaveLength(2);
+    expect(await w.tStore.listPlayers(w.tournamentId)).toHaveLength(4);
+  });
+
+  it('only the TD can add bots', async () => {
+    const w = await seedOpenTournament(1);
+    const { botStore } = await addBotAccounts(w, [400]);
+    const res = await handleBrackets(
+      req('POST', `/api/tournaments/${w.tournamentId}/bracket/bots`, { count: 1 }, w.playerCookies[0]),
+      w.authStore, w.tStore, w.bStore, w.ratingStore, ctx(), new SpyOpener(), botStore,
+    );
+    expect(res?.status).toBe(403);
+  });
+
+  it('bot-vs-bot matches play themselves out; human matches wait', async () => {
+    const w = await seedOpenTournament(1); // host + player0
+    const { bots, botStore } = await addBotAccounts(w, [400, 500]);
+    for (const b of bots) await w.tStore.addPlayer({ tournamentId: w.tournamentId, userId: b.userId, team: '', joinedAt: NOW });
+    const seeds = [w.hostId, w.playerIds[0] as number, ...bots.map((b) => b.userId)].map((id) => `u:${id}`);
+    // Seeds 1v4 (host v bot_1), 2v3 (player0 v bot_0): no bot-only match yet.
+    await handleBrackets(
+      req('POST', `/api/tournaments/${w.tournamentId}/bracket`, { seeding_mode: 'manual', manual_seeds: seeds }, w.hostCookie),
+      w.authStore, w.tStore, w.bStore, w.ratingStore, ctx(), new SpyOpener(), botStore,
+    );
+    let matches = await w.bStore.listMatches(w.tournamentId);
+    expect(matches.filter((m) => m.state === 'finished')).toHaveLength(0);
+
+    // A human-vs-bot room seats the bot.
+    const r1 = matches.find((m) => m.round === 1 && m.entrantAKey === `u:${w.hostId}`) as BracketMatchRow;
+    const opener = new SpyOpener();
+    await handleBrackets(
+      req('POST', `/api/tournaments/${w.tournamentId}/bracket/matches/${r1.id}/room`, {}, w.hostCookie),
+      w.authStore, w.tStore, w.bStore, w.ratingStore, ctx(), opener, botStore,
+    );
+    expect(opener.calls[0]?.info).toMatchObject({ bots: [{ side: 'b', userId: bots[1]?.userId }] });
+
+    // Both bots win their round-1 matches -> the final is bot v bot and plays itself.
+    for (const m of matches.filter((x) => x.round === 1)) {
+      const botKey = [m.entrantAKey, m.entrantBKey].find((k) => bots.some((b) => k === `u:${b.userId}`));
+      // As the match room reports it when regulation ends.
+      await recordBracketMatchResult(w.bStore, w.ratingStore, w.tournamentId, m.id, botKey as string, NOW, botStore);
+    }
+    matches = await w.bStore.listMatches(w.tournamentId);
+    const final = matches.find((m) => m.round === 2);
+    expect(final?.state).toBe('finished');
+    expect(bots.map((b) => `u:${b.userId}`)).toContain(final?.winnerKey);
+  });
+
+  it('a gauntlet seeds the player against 7 bots, weakest first', async () => {
+    const w = await seedOpenTournament(0);
+    const { bots, botStore } = await addBotAccounts(w, [50, 150, 250, 350, 450, 550, 700, 900, 1200]);
+    const res = await handleBrackets(
+      req('POST', '/api/tournaments/gauntlet', {}, w.hostCookie),
+      w.authStore, w.tStore, w.bStore, w.ratingStore, ctx(), new SpyOpener(), botStore,
+    );
+    expect(res?.status).toBe(200);
+    const body = (await res?.json()) as { tournament_id: number };
+    const players = await w.tStore.listPlayers(body.tournament_id);
+    expect(players).toHaveLength(8);
+    const matches = await w.bStore.listMatches(body.tournament_id);
+    const mine = matches.find((m) => m.round === 1 && m.entrantAKey === `u:${w.hostId}`);
+    const eloOf = (key: string | null) => bots.find((b) => `u:${b.userId}` === key)?.elo ?? 0;
+    const r1Opponents = matches
+      .filter((m) => m.round === 1)
+      .flatMap((m) => [m.entrantAKey, m.entrantBKey])
+      .filter((k) => k !== `u:${w.hostId}`)
+      .map(eloOf);
+    expect(eloOf(mine?.entrantBKey ?? null)).toBe(Math.min(...r1Opponents));
+    // The three bot-only round-1 matches already played themselves.
+    expect(matches.filter((m) => m.round === 1 && m.state === 'finished')).toHaveLength(3);
+
+    // The player (also the TD) can't hand themselves the win over a bot.
+    const award = await handleBrackets(
+      req('POST', `/api/tournaments/${body.tournament_id}/bracket/matches/${mine?.id}/result`, { winner_key: `u:${w.hostId}` }, w.hostCookie),
+      w.authStore, w.tStore, w.bStore, w.ratingStore, ctx(), new SpyOpener(), botStore,
+    );
+    expect(award?.status).toBe(403);
   });
 });

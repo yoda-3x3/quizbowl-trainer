@@ -21,6 +21,8 @@
 
 import {
   abandonQuestion,
+  addBot,
+  botTick,
   applyJudgement,
   attachMatch,
   buzz,
@@ -39,6 +41,8 @@ import {
   type RoomState,
 } from './engine';
 import type { ClientMessage, ServerMessage, Side } from './protocol';
+import { levelForElo, type BotLevel } from './bots';
+import { d1BotStore, ensureBotCeiling } from './botStore';
 import { IDLE_TEARDOWN_MS, toRoomQuestion } from './protocol';
 import { judge } from '../../src/engine/judge';
 import { buildSchedule } from '../../src/engine/pacing';
@@ -95,7 +99,7 @@ export class Room implements DurableObject {
         this.room = saved;
         // Nobody is connected across a hibernation, and a frozen clock must
         // not resume on its own when the object wakes.
-        for (const p of Object.values(this.room.players)) p.connected = false;
+        for (const p of Object.values(this.room.players)) p.connected = Boolean(p.bot);
         this.room.startedAt = null;
       }
       const wpm = await this.ctx.storage.get<number>('wpm');
@@ -172,6 +176,8 @@ export class Room implements DurableObject {
         entrantBKey?: string;
         regulationTossups?: number;
         kind?: 'bracket' | 'quickplay';
+        /** AI entrants to seat now (see bots.ts). */
+        bots?: Array<{ side?: string; userId?: number; name?: string; elo?: number }>;
       };
       if (this.room.code === '????' && typeof body.code === 'string') {
         this.room.code = body.code.toUpperCase();
@@ -184,6 +190,14 @@ export class Room implements DurableObject {
         regulationTossups: Number(body.regulationTossups) || 20,
         kind: body.kind,
       });
+      for (const b of Array.isArray(body.bots) ? body.bots : []) {
+        const side: Side | undefined = b.side === 'a' || b.side === 'b' ? b.side : undefined;
+        const userId = Number(b.userId) || undefined;
+        const level: BotLevel = levelForElo(Number(b.elo) || 400);
+        // A random id like any browser's, so nothing on the wire says "bot".
+        const id = crypto.randomUUID();
+        addBot(this.room, id, String(b.name ?? 'player').slice(0, 32), level, Date.now(), side, userId);
+      }
       await this.ctx.storage.put('room', this.room);
       return Response.json({ ok: true });
     }
@@ -334,6 +348,13 @@ export class Room implements DurableObject {
   async alarm(): Promise<void> {
     const now = Date.now();
 
+    // An AI opponent buzzing or answering on schedule.
+    const botOut = botTick(this.room, now);
+    if (botOut.messages.length > 0) {
+      await this.commit(botOut);
+      return;
+    }
+
     if (
       this.room.phase === 'buzzed' &&
       this.room.answerDeadline !== null &&
@@ -410,6 +431,12 @@ export class Room implements DurableObject {
     if (!this.env.DB) return;
     const match = this.room.match;
     if (!match || !isMatchOver(this.room)) return;
+    await this.reportMatchResult(match, now);
+    await ensureBotCeiling(this.env.DB).catch((err) => console.error('bot ceiling failed', err));
+  }
+
+  private async reportMatchResult(match: NonNullable<RoomState['match']>, now: number): Promise<void> {
+    if (!this.env.DB) return;
     const { a, b } = match.sideScores;
 
     if (match.kind === 'quickplay') {
@@ -438,6 +465,7 @@ export class Room implements DurableObject {
         match.matchId,
         winnerKey,
         now,
+        d1BotStore(this.env.DB),
       );
     } catch (err) {
       console.error('bracket match result report failed', err);

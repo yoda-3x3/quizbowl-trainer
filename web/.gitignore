@@ -21,3 +21,6 @@ src/import/__fixtures__/real-*
 .wrangler-dryrun/
 
 *.tsbuildinfo
+
+# Local Worker secrets (wrangler dev)
+.dev.vars
