@@ -59,13 +59,15 @@ import { d1Store, handleAuth, type RequestContext } from './auth';
 import { d1TournamentStore, handleTournaments } from './tournaments';
 import { d1AdminStore, handleAdmin, type RoomCloser } from './admin';
 import { d1PacketStore, handlePackets } from './packets';
-import { d1RatingStore, handleAdminSetElo, handleRatings } from './ratings';
+import { d1RatingStore, handleAdminSetElo, handleRatings, recordMatchResult } from './ratings';
 import { d1BracketStore, handleBrackets, type MatchRoomOpener } from './brackets';
 import { d1QuickPlayStore, handleQuickPlay, type QuickPlayRoomOpener } from './quickplay';
 import { handleTts, type TtsAi } from './tts';
 import { d1ProfileStore, handleProfiles } from './profile';
 import { USER_ID_HEADER } from './room';
 import { requireUser } from './auth';
+import { d1BotStore } from './botStore';
+import { simulateBotMatches } from './botActivity';
 
 export { Room };
 
@@ -245,6 +247,7 @@ export default {
         ratingStore,
         contextFrom(request),
         matchRoomOpenerFor(env),
+        d1BotStore(env.DB),
       );
       if (response) return response;
     }
@@ -303,6 +306,7 @@ export default {
         qpStore,
         contextFrom(request),
         quickPlayRoomOpenerFor(env),
+        d1BotStore(env.DB),
       );
       if (response) return response;
     }
@@ -338,5 +342,22 @@ export default {
     }
 
     return json({ error: 'not found' }, 404);
+  },
+
+  /**
+   * Cron (wrangler.toml [triggers]): bots play a few simulated rated
+   * matches so the leaderboard keeps moving between real games.
+   */
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    const now = Date.now();
+    const bots = await d1BotStore(env.DB).listBots();
+    const ratings = d1RatingStore(env.DB);
+    for (const r of simulateBotMatches(bots, Math.random)) {
+      try {
+        await recordMatchResult(ratings, r.winnerId, r.loserId, now);
+      } catch (err) {
+        console.error('bot activity match failed', err);
+      }
+    }
   },
 };

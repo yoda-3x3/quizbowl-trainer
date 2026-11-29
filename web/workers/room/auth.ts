@@ -150,7 +150,7 @@ export function d1Store(db: D1Database): AuthStore {
   return {
     async countUsers() {
       const row = await db
-        .prepare('SELECT COUNT(*) AS c FROM users')
+        .prepare("SELECT COUNT(*) AS c FROM users WHERE role != 'bot'")
         .first<{ c: number }>();
       return row ? num(row.c) : 0;
     },

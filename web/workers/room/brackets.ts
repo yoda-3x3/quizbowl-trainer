@@ -32,6 +32,8 @@ import {
   type RatingStore,
 } from './ratings';
 import { makeRoomCode } from './protocol';
+import type { BotStore } from './botStore';
+import { handleBotBracketRoutes, playBotOnlyMatches } from './botBrackets';
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -100,6 +102,8 @@ export interface MatchRoomOpener {
       entrantAKey: string;
       entrantBKey: string;
       regulationTossups: number;
+      /** AI entrants for the room to seat (see bots.ts). */
+      bots?: Array<{ side: 'a' | 'b'; userId: number; name: string; elo: number }>;
     },
   ): Promise<void>;
 }
@@ -590,7 +594,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function readBody<T>(request: Request): Promise<T | null> {
+export async function readBody<T>(request: Request): Promise<T | null> {
   try {
     const body = await request.json();
     if (!body || typeof body !== 'object') return null;
@@ -600,7 +604,7 @@ async function readBody<T>(request: Request): Promise<T | null> {
   }
 }
 
-async function canManage(
+export async function canManage(
   authStore: AuthStore,
   request: Request,
   ctx: RequestContext,
@@ -631,6 +635,7 @@ async function handleCreateBracket(
   ratingStore: RatingStore,
   ctx: RequestContext,
   tournamentId: number,
+  botStore?: BotStore,
 ): Promise<Response> {
   const t = await tStore.findTournament(tournamentId);
   if (!t) return json({ error: 'not found' }, 404);
@@ -669,36 +674,6 @@ async function handleCreateBracket(
     );
   }
 
-  const players = await tStore.listPlayers(tournamentId);
-  const usernames = new Map<number, string>();
-  for (const p of players) {
-    if (!usernames.has(p.userId)) {
-      const u = await authStore.findUserById(p.userId);
-      usernames.set(p.userId, u ? u.username : `#${p.userId}`);
-    }
-  }
-  const entrants = buildEntrants(players, (uid) => usernames.get(uid) ?? `#${uid}`);
-  if (entrants.length < 2) {
-    return json({ error: 'need at least 2 entrants to seed a bracket' }, 400);
-  }
-
-  const effectiveElo = await effectiveEloFor(ratingStore, entrants, ctx.now);
-
-  if (eloMin !== null || eloMax !== null) {
-    const offenders = entrants.filter((e) => {
-      const elo = effectiveElo.get(e.key) ?? 0;
-      return (eloMin !== null && elo < eloMin) || (eloMax !== null && elo > eloMax);
-    });
-    if (offenders.length > 0) {
-      return json(
-        {
-          error: `entrants outside the ELO band: ${offenders.map((o) => o.label).join(', ')}`,
-        },
-        400,
-      );
-    }
-  }
-
   let manualOrder: string[] | null = null;
   if (seedingMode === 'manual') {
     if (!Array.isArray(body.manual_seeds)) {
@@ -710,14 +685,81 @@ async function handleCreateBracket(
     }
   }
 
+  const seededResult = await seedBracket(
+    authStore,
+    tStore,
+    bStore,
+    ratingStore,
+    tournamentId,
+    { seedingMode, advanceMode, eloMin, eloMax, regulationTossups, manualOrder },
+    ctx.now,
+    botStore,
+  );
+  if (!seededResult.ok) return json({ error: seededResult.error }, 400);
+  return json({ bracket: seededResult.bracket }, 200);
+}
+
+export interface SeedOptions {
+  seedingMode: SeedingMode;
+  advanceMode: AdvanceMode;
+  eloMin: number | null;
+  eloMax: number | null;
+  regulationTossups: number;
+  /** Entrant keys best-first; required for 'manual' seeding. */
+  manualOrder: string[] | null;
+}
+
+/**
+ * Seeds and writes a tournament's bracket from its current players. Shared
+ * by the TD's "seed bracket" endpoint and the solo gauntlet (botBrackets.ts).
+ */
+export async function seedBracket(
+  authStore: AuthStore,
+  tStore: TournamentStore,
+  bStore: BracketStore,
+  ratingStore: RatingStore,
+  tournamentId: number,
+  opts: SeedOptions,
+  now: number,
+  botStore?: BotStore,
+): Promise<{ ok: true; bracket: BracketPublic } | { ok: false; error: string }> {
+  const { seedingMode, advanceMode, eloMin, eloMax, regulationTossups, manualOrder } = opts;
+  const players = await tStore.listPlayers(tournamentId);
+  const usernames = new Map<number, string>();
+  for (const p of players) {
+    if (!usernames.has(p.userId)) {
+      const u = await authStore.findUserById(p.userId);
+      usernames.set(p.userId, u ? u.username : `#${p.userId}`);
+    }
+  }
+  const entrants = buildEntrants(players, (uid) => usernames.get(uid) ?? `#${uid}`);
+  if (entrants.length < 2) {
+    return { ok: false, error: 'need at least 2 entrants to seed a bracket' };
+  }
+
+  const effectiveElo = await effectiveEloFor(ratingStore, entrants, now);
+
+  if (eloMin !== null || eloMax !== null) {
+    const offenders = entrants.filter((e) => {
+      const elo = effectiveElo.get(e.key) ?? 0;
+      return (eloMin !== null && elo < eloMin) || (eloMax !== null && elo > eloMax);
+    });
+    if (offenders.length > 0) {
+      return {
+        ok: false,
+        error: `entrants outside the ELO band: ${offenders.map((o) => o.label).join(', ')}`,
+      };
+    }
+  }
+
   let seeded: Entrant[];
   try {
     seeded = orderEntrants(entrants, seedingMode, effectiveElo, manualOrder);
   } catch (err) {
-    return json({ error: err instanceof Error ? err.message : 'invalid seeding' }, 400);
+    return { ok: false, error: err instanceof Error ? err.message : 'invalid seeding' };
   }
 
-  const { matches } = generateBracket(seeded, tournamentId, ctx.now);
+  const { matches } = generateBracket(seeded, tournamentId, now);
   await bStore.createConfig({
     tournamentId,
     seedingMode,
@@ -725,14 +767,14 @@ async function handleCreateBracket(
     eloMin,
     eloMax,
     regulationTossups,
-    createdAt: ctx.now,
+    createdAt: now,
   });
   await bStore.createMatches(matches);
 
   // Propagate any round-1 byes now that the rows have real ids.
   const all = await bStore.listMatches(tournamentId);
   const byRoundSlot = new Map(all.map((m) => [`${m.round}:${m.slot}`, m]));
-  const { totalRounds } = generateBracket(seeded, tournamentId, ctx.now);
+  const { totalRounds } = generateBracket(seeded, tournamentId, now);
   for (const m of all) {
     if (m.round !== 1 || m.state !== 'finished' || !m.winnerKey) continue;
     const winnerLabel = m.entrantAKey === m.winnerKey ? m.entrantALabel : m.entrantBLabel;
@@ -747,10 +789,13 @@ async function handleCreateBracket(
     }
   }
 
+  // Bot-vs-bot matches (round 1 or after byes) play themselves out now.
+  if (botStore) await playBotOnlyMatches(bStore, ratingStore, botStore, tournamentId, now);
+
   const config = await bStore.getConfig(tournamentId);
   const finalMatches = await bStore.listMatches(tournamentId);
-  if (!config) return json({ error: 'internal' }, 500);
-  return json({ bracket: toBracketPublic(config, finalMatches) }, 200);
+  if (!config) return { ok: false, error: 'internal' };
+  return { ok: true, bracket: toBracketPublic(config, finalMatches) };
 }
 
 async function handleGetBracket(
@@ -783,6 +828,7 @@ export async function recordBracketMatchResult(
   matchId: number,
   winnerKey: string,
   now: number,
+  botStore?: BotStore,
 ): Promise<{ ok: true; match: BracketMatchRow } | { ok: false; error: string }> {
   const matches = await bStore.listMatches(tournamentId);
   const match = matches.find((m) => m.id === matchId);
@@ -803,6 +849,7 @@ export async function recordBracketMatchResult(
 
   if (nextState === 'finished') {
     await propagateAndRate(bStore, ratingStore, matches, updated, now);
+    if (botStore) await playBotOnlyMatches(bStore, ratingStore, botStore, tournamentId, now);
   }
   return { ok: true, match: updated };
 }
@@ -814,6 +861,7 @@ export async function confirmBracketMatch(
   tournamentId: number,
   matchId: number,
   now: number,
+  botStore?: BotStore,
 ): Promise<{ ok: true; match: BracketMatchRow } | { ok: false; error: string }> {
   const matches = await bStore.listMatches(tournamentId);
   const match = matches.find((m) => m.id === matchId);
@@ -824,6 +872,7 @@ export async function confirmBracketMatch(
   await bStore.updateMatch(match.id, { state: 'finished' });
   const updated: BracketMatchRow = { ...match, state: 'finished' };
   await propagateAndRate(bStore, ratingStore, matches, updated, now);
+  if (botStore) await playBotOnlyMatches(bStore, ratingStore, botStore, tournamentId, now);
   return { ok: true, match: updated };
 }
 
@@ -883,6 +932,7 @@ async function handleRecordResult(
   ctx: RequestContext,
   tournamentId: number,
   matchId: number,
+  botStore?: BotStore,
 ): Promise<Response> {
   const t = await tStore.findTournament(tournamentId);
   if (!t) return json({ error: 'not found' }, 404);
@@ -893,6 +943,18 @@ async function handleRecordResult(
   const winnerKey = typeof body?.winner_key === 'string' ? body.winner_key : '';
   if (!winnerKey) return json({ error: 'winner_key is required' }, 400);
 
+  // Against an AI opponent the result has to be played out in the match
+  // room: a TD who is also in the match can't just award it to themselves.
+  if (botStore) {
+    const match = (await bStore.listMatches(tournamentId)).find((m) => m.id === matchId);
+    const ids = [match?.entrantAKey, match?.entrantBKey]
+      .map((k) => Number(/^u:(\d+)$/.exec(k ?? '')?.[1] ?? 0))
+      .filter((n) => n > 0);
+    if (ids.includes(auth.userId) && (await botStore.findBots(ids)).length > 0) {
+      return json({ error: 'play this match out in the match room' }, 403);
+    }
+  }
+
   const result = await recordBracketMatchResult(
     bStore,
     ratingStore,
@@ -900,6 +962,7 @@ async function handleRecordResult(
     matchId,
     winnerKey,
     ctx.now,
+    botStore,
   );
   if (!result.ok) return json({ error: result.error }, 400);
   return json({ match: toMatchPublic(result.match) }, 200);
@@ -914,13 +977,14 @@ async function handleConfirm(
   ctx: RequestContext,
   tournamentId: number,
   matchId: number,
+  botStore?: BotStore,
 ): Promise<Response> {
   const t = await tStore.findTournament(tournamentId);
   if (!t) return json({ error: 'not found' }, 404);
   const auth = await canManage(authStore, request, ctx, t.createdBy);
   if (!auth.ok) return auth.response;
 
-  const result = await confirmBracketMatch(bStore, ratingStore, tournamentId, matchId, ctx.now);
+  const result = await confirmBracketMatch(bStore, ratingStore, tournamentId, matchId, ctx.now, botStore);
   if (!result.ok) return json({ error: result.error }, 400);
   return json({ match: toMatchPublic(result.match) }, 200);
 }
@@ -965,6 +1029,7 @@ async function handleOpenMatchRoom(
   ctx: RequestContext,
   tournamentId: number,
   matchId: number,
+  botStore?: BotStore,
 ): Promise<Response> {
   const me = await requireUser(request, authStore, ctx.now);
   if (!me) return json({ error: 'not signed in' }, 401);
@@ -997,12 +1062,23 @@ async function handleOpenMatchRoom(
   const regulationTossups = config?.regulationTossups ?? REGULATION_TOSSUPS_DEFAULT;
   const code = makeRoomCode();
   await bStore.updateMatch(match.id, { roomCode: code });
+  const soloId = (key: string): number => Number(/^u:(\d+)$/.exec(key)?.[1] ?? 0);
+  const aId = soloId(match.entrantAKey);
+  const bId = soloId(match.entrantBKey);
+  const found = botStore ? await botStore.findBots([aId, bId].filter((n) => n > 0)) : [];
+  const bots = found.map((b) => ({
+    side: (b.userId === aId ? 'a' : 'b') as 'a' | 'b',
+    userId: b.userId,
+    name: b.username,
+    elo: b.elo,
+  }));
   await opener.attach(code, {
     tournamentId,
     matchId,
     entrantAKey: match.entrantAKey,
     entrantBKey: match.entrantBKey,
     regulationTossups,
+    ...(bots.length > 0 ? { bots } : {}),
   });
 
   const result: OpenRoomResult = { room_code: code, side };
@@ -1038,10 +1114,19 @@ export async function handleBrackets(
   ratingStore: RatingStore,
   ctx: RequestContext,
   opener: MatchRoomOpener = NOOP_ROOM_OPENER,
+  botStore?: BotStore,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
   if (!path.startsWith('/api/tournaments/')) return null;
+
+  // Bot routes: /api/tournaments/gauntlet and /:id/bracket/bots.
+  if (botStore) {
+    const botResponse = await handleBotBracketRoutes(
+      request, authStore, tStore, bStore, ratingStore, botStore, ctx,
+    );
+    if (botResponse) return botResponse;
+  }
 
   const rest = path.slice('/api/tournaments/'.length);
   const parts = rest.split('/');
@@ -1053,7 +1138,7 @@ export async function handleBrackets(
   if (sub === undefined) {
     if (request.method === 'GET') return handleGetBracket(tStore, bStore, tournamentId);
     if (request.method === 'POST') {
-      return handleCreateBracket(request, authStore, tStore, bStore, ratingStore, ctx, tournamentId);
+      return handleCreateBracket(request, authStore, tStore, bStore, ratingStore, ctx, tournamentId, botStore);
     }
     return json({ error: 'method not allowed' }, 405);
   }
@@ -1063,13 +1148,13 @@ export async function handleBrackets(
     if (matchId === null) return json({ error: 'not found' }, 404);
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
     if (action === 'result') {
-      return handleRecordResult(request, authStore, tStore, bStore, ratingStore, ctx, tournamentId, matchId);
+      return handleRecordResult(request, authStore, tStore, bStore, ratingStore, ctx, tournamentId, matchId, botStore);
     }
     if (action === 'confirm') {
-      return handleConfirm(request, authStore, tStore, bStore, ratingStore, ctx, tournamentId, matchId);
+      return handleConfirm(request, authStore, tStore, bStore, ratingStore, ctx, tournamentId, matchId, botStore);
     }
     if (action === 'room') {
-      return handleOpenMatchRoom(request, authStore, tStore, bStore, opener, ctx, tournamentId, matchId);
+      return handleOpenMatchRoom(request, authStore, tStore, bStore, opener, ctx, tournamentId, matchId, botStore);
     }
   }
 

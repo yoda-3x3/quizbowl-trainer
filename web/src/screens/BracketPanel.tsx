@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { Button, Field, Sheet, TextInput } from '../ui';
 import {
   confirmBracketMatch,
+  addBracketBots,
   createBracket,
   recordBracketResult,
   useBracket,
@@ -29,6 +30,8 @@ export interface BracketPanelProps {
   tournamentId: number;
   isCreator: boolean;
   tournamentOpen: boolean;
+  /** The player list changed (e.g. the TD added AI players). */
+  onPlayersChanged?: () => void;
 }
 
 interface ActiveRoom {
@@ -36,7 +39,12 @@ interface ActiveRoom {
   side: Side | null;
 }
 
-export default function BracketPanel({ tournamentId, isCreator, tournamentOpen }: BracketPanelProps) {
+export default function BracketPanel({
+  tournamentId,
+  isCreator,
+  tournamentOpen,
+  onPlayersChanged,
+}: BracketPanelProps) {
   const handle = useBracket(tournamentId);
   const [activeRoom, setActiveRoom] = useState<ActiveRoom | null>(null);
 
@@ -59,7 +67,12 @@ export default function BracketPanel({ tournamentId, isCreator, tournamentOpen }
 
   if (!handle.bracket) {
     if (!isCreator || !tournamentOpen) return null;
-    return <CreateBracketForm tournamentId={tournamentId} onCreated={() => void handle.refresh()} />;
+    return (
+      <>
+        <AddBotsForm tournamentId={tournamentId} onAdded={() => onPlayersChanged?.()} />
+        <CreateBracketForm tournamentId={tournamentId} onCreated={() => void handle.refresh()} />
+      </>
+    );
   }
 
   return (
@@ -187,6 +200,47 @@ function MatchRow({
       )}
       {error ? <p className="banner banner--warn">{error}</p> : null}
     </div>
+  );
+}
+
+function AddBotsForm({ tournamentId, onAdded }: { tournamentId: number; onAdded(): void }) {
+  const [count, setCount] = useState('3');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const doAdd = async () => {
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const added = await addBracketBots(tournamentId, Number(count));
+      setNote(added.length > 0 ? `Added ${added.map((b) => b.username).join(', ')}` : 'No players free to add');
+      onAdded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'failed to add players');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet title="Fill the field">
+      <p className="tiny muted">
+        Short on players? Add AI opponents near your field's rating. Matches between two of them
+        play out on their own; anyone who meets one plays a normal match room.
+      </p>
+      <div className="row">
+        <Field label="how many">
+          <TextInput value={count} onChange={(e) => setCount(e.target.value)} inputMode="numeric" />
+        </Field>
+        <Button variant="ghost" onClick={() => void doAdd()} disabled={busy}>
+          {busy ? 'Adding…' : 'Add AI players'}
+        </Button>
+      </div>
+      {note ? <p className="tiny muted">{note}</p> : null}
+      {error ? <p className="banner banner--warn">{error}</p> : null}
+    </Sheet>
   );
 }
 

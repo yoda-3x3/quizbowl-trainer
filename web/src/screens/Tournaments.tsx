@@ -20,6 +20,7 @@ import {
 } from '../tournaments';
 import TournamentDetail from './TournamentDetail';
 import QuickPlay from './QuickPlay';
+import { startGauntlet } from '../brackets';
 import './Tournaments.css';
 
 type GroupKey = 'open' | 'running' | 'finished';
@@ -44,6 +45,8 @@ export default function Tournaments() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showQuickPlay, setShowQuickPlay] = useState(false);
+  const [gauntletBusy, setGauntletBusy] = useState(false);
+  const [gauntletError, setGauntletError] = useState<string | null>(null);
 
   const byState = useMemo(() => {
     const out: Record<GroupKey, TournamentSummary[]> = {
@@ -92,6 +95,27 @@ export default function Tournaments() {
             Quick Play
           </Button>
         ) : null}
+
+        {canCreate ? (
+          <Button
+            variant="ghost"
+            block
+            disabled={gauntletBusy}
+            onClick={() => {
+              setGauntletBusy(true);
+              setGauntletError(null);
+              startGauntlet()
+                .then((id) => setOpenId(id))
+                .catch((err: unknown) =>
+                  setGauntletError(err instanceof Error ? err.message : 'could not start a gauntlet'),
+                )
+                .finally(() => setGauntletBusy(false));
+            }}
+          >
+            {gauntletBusy ? 'Building your bracket…' : 'Solo gauntlet: 8-player bracket vs AI'}
+          </Button>
+        ) : null}
+        {gauntletError ? <p className="banner banner--warn">{gauntletError}</p> : null}
 
         {canCreate ? (
           <Button

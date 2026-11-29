@@ -25,6 +25,7 @@ import { ANSWER_WINDOW_MS, PROTOCOL_VERSION } from './protocol';
 import { revealedAt } from '../../src/engine/pacing';
 import { scoreTossup } from '../../src/engine/scoring';
 import type { Directive } from '../../src/types';
+import { answerDelay, botAnswer, planBuzz, type BotLevel, type BotPlan } from './bots';
 
 export interface PlayerRecord {
   id: string;
@@ -35,6 +36,8 @@ export interface PlayerRecord {
   side?: Side;
   /** Account id, when the player's socket carried a valid session (see room.ts). */
   userId?: number;
+  /** Set for an AI opponent (see bots.ts). A bot is always "connected". */
+  bot?: BotLevel;
 }
 
 /**
@@ -77,6 +80,11 @@ export interface RoomState {
   reveal: RoomSnapshot['reveal'];
   /** Null for an ordinary ad-hoc room; set for a bracket H2H match room. */
   match: RoomMatchState | null;
+  /** This question's plan per bot player id (server-only; see bots.ts).
+   * Optional so a room saved before bots existed still loads. */
+  botPlans?: Record<string, BotPlan>;
+  /** When the bot holding the buzz will say its answer. */
+  botAnswerAt?: number | null;
 }
 
 export function createRoom(code: string): RoomState {
@@ -248,7 +256,7 @@ export function join(
 
 export function leave(s: RoomState, playerId: string, now: number): Outcome {
   const p = s.players[playerId];
-  if (!p) return NOTHING;
+  if (!p || p.bot) return NOTHING;
   p.connected = false;
 
   // A disconnect while holding the buzz must not freeze the room forever.
@@ -267,6 +275,7 @@ export function startQuestion(
     schedule: number[];
   },
   now: number,
+  rand: () => number = Math.random,
 ): Outcome {
   s.phase = 'reading';
   s.question = opts.question;
@@ -280,6 +289,13 @@ export function startQuestion(
   s.answerDeadline = null;
   s.lockedOut = [];
   s.reveal = null;
+  s.botAnswerAt = null;
+  s.botPlans = {};
+  for (const p of Object.values(s.players)) {
+    if (!p.bot) continue;
+    const plan = planBuzz(p.bot, opts.schedule, rand);
+    if (plan) s.botPlans[p.id] = plan;
+  }
 
   const last = opts.schedule[opts.schedule.length - 1] ?? 0;
   return {
@@ -443,6 +459,8 @@ function resolve(
   given: string,
   now: number,
 ): Outcome {
+  s.botPlans = {};
+  s.botAnswerAt = null;
   s.phase = 'resolved';
   s.startedAt = null;
   s.buzzer = null;
@@ -494,6 +512,8 @@ export function nextQuestion(s: RoomState, now: number): Outcome {
   s.answerDeadline = null;
   s.lockedOut = [];
   s.reveal = null;
+  s.botPlans = {};
+  s.botAnswerAt = null;
   return { messages: [{ t: 'state', snapshot: snapshot(s, now) }] };
 }
 
@@ -507,13 +527,75 @@ export function nextQuestion(s: RoomState, now: number): Outcome {
  * own and its answer window never expired.
  */
 export function nextWake(s: RoomState, now: number): number | null {
-  if (s.phase === 'buzzed') return s.answerDeadline;
+  if (s.phase === 'buzzed') {
+    if (s.buzzer && s.players[s.buzzer]?.bot && s.botAnswerAt != null) {
+      return Math.min(s.botAnswerAt, s.answerDeadline ?? s.botAnswerAt);
+    }
+    return s.answerDeadline;
+  }
   if (s.phase === 'reading') {
     const last = s.schedule[s.schedule.length - 1] ?? 0;
-    const remaining = last - elapsedAt(s, now);
-    return now + Math.max(0, remaining);
+    const elapsed = elapsedAt(s, now);
+    let target = last;
+    const bot = nextBotBuzz(s);
+    if (bot && bot.buzzAt < target) target = bot.buzzAt;
+    return now + Math.max(0, target - elapsed);
   }
   return null;
+}
+
+/** The earliest still-eligible bot buzz this question, if any. */
+function nextBotBuzz(s: RoomState): { id: string; buzzAt: number } | null {
+  let best: { id: string; buzzAt: number } | null = null;
+  for (const [id, plan] of Object.entries(s.botPlans ?? {})) {
+    if (!s.players[id] || s.lockedOut.includes(id)) continue;
+    if (!best || plan.buzzAt < best.buzzAt) best = { id, buzzAt: plan.buzzAt };
+  }
+  return best;
+}
+
+/**
+ * Advance any bot whose moment has come: buzz when its planned point in the
+ * question is reached, then answer once its "thinking" delay passes. Called
+ * from the Room DO's alarm (nextWake schedules it). Returns NOTHING when no
+ * bot is due, so the caller falls through to the ordinary deadlines.
+ */
+export function botTick(s: RoomState, now: number, rand: () => number = Math.random): Outcome {
+  if (s.phase === 'buzzed') {
+    const id = s.buzzer;
+    const p = id ? s.players[id] : undefined;
+    if (!id || !p?.bot || s.botAnswerAt == null || now < s.botAnswerAt) return NOTHING;
+    const plan = s.botPlans?.[id];
+    const correct = plan?.correct ?? false;
+    const given = botAnswer(correct, s.answerSanitized ?? '', rand);
+    if (s.botPlans) delete s.botPlans[id];
+    s.botAnswerAt = null;
+    return applyJudgement(s, id, given, { directive: correct ? 'accept' : 'reject' }, now);
+  }
+  if (s.phase === 'reading') {
+    const due = nextBotBuzz(s);
+    if (!due || elapsedAt(s, now) < due.buzzAt) return NOTHING;
+    const out = buzz(s, due.id, now);
+    s.botAnswerAt = now + answerDelay(rand);
+    return { messages: out.messages, wakeAt: s.botAnswerAt };
+  }
+  return NOTHING;
+}
+
+/** Seat a bot in the room (match rooms do this from attachMatch). */
+export function addBot(
+  s: RoomState,
+  playerId: string,
+  name: string,
+  level: BotLevel,
+  now: number,
+  side?: Side,
+  userId?: number,
+): Outcome {
+  const out = join(s, playerId, name, now, side, userId);
+  const p = s.players[playerId];
+  if (p) p.bot = level;
+  return out;
 }
 
 /** Everyone connected has already negged, so nobody can buzz. */

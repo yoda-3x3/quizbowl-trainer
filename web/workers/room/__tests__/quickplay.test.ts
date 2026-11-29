@@ -17,6 +17,8 @@ import {
 import { parseSessionCookie } from '../session';
 import { type RatingRow, type RatingStore } from '../ratings';
 import {
+  BOT_BACKFILL_MS,
+  backfillWithBot,
   createPrivateMatch,
   handleQuickPlay,
   isParticipant,
@@ -31,6 +33,7 @@ import {
   type QuickPlayRoomOpener,
   type QuickPlayStore,
 } from '../quickplay';
+import type { BotAccount, BotStore } from '../botStore';
 
 // ---------------------------------------------------------------------------
 // In-memory stores
@@ -103,6 +106,9 @@ class MemoryQuickPlayStore implements QuickPlayStore {
   }
   async isQueued(userId: number): Promise<boolean> {
     return this.queue.has(userId);
+  }
+  async queuedAt(userId: number): Promise<number | null> {
+    return this.queue.get(userId) ?? null;
   }
   async createMatch(r: NewQuickPlayMatch): Promise<number> {
     const id = this.nextId++;
@@ -563,5 +569,80 @@ describe('handleQuickPlay', () => {
       ctx(),
     );
     expect(response?.status).toBe(403);
+  });
+});
+
+describe('bot backfill', () => {
+  const BOTS: BotAccount[] = [
+    { userId: 900, username: 'gesualdo_di_venosa', elo: 420 },
+    { userId: 901, username: 'tycho_brass_nose', elo: 2300 },
+  ];
+  function botStore(busy: number[] = []): BotStore {
+    return {
+      async findBots(ids) {
+        return BOTS.filter((b) => ids.includes(b.userId));
+      },
+      async listBots() {
+        return BOTS;
+      },
+      async eloOf() {
+        return 400;
+      },
+      async busyBotIds() {
+        return new Set(busy);
+      },
+    };
+  }
+
+  it('waits BOT_BACKFILL_MS before seating a bot', async () => {
+    const store = new MemoryQuickPlayStore();
+    await joinQueue(store, 1, NOW);
+    expect(await backfillWithBot(store, botStore(), 1, NOW + BOT_BACKFILL_MS - 1)).toBeNull();
+    const match = await backfillWithBot(store, botStore(), 1, NOW + BOT_BACKFILL_MS, () => 0);
+    expect(match?.entrantBUserId).toBe(900);
+    expect(match?.state).toBe('ready');
+    expect(match?.rated).toBe(true);
+    expect(await store.isQueued(1)).toBe(false);
+  });
+
+  it('does nothing for someone not in the queue', async () => {
+    const store = new MemoryQuickPlayStore();
+    expect(await backfillWithBot(store, botStore(), 1, NOW + 60_000)).toBeNull();
+  });
+
+  it('tells the room which entrant is a bot', async () => {
+    const store = new MemoryQuickPlayStore();
+    await joinQueue(store, 1, NOW);
+    const match = await backfillWithBot(store, botStore(), 1, NOW + BOT_BACKFILL_MS, () => 0);
+    const calls: unknown[] = [];
+    const opener: QuickPlayRoomOpener = {
+      async attach(_code, info) {
+        calls.push(info);
+      },
+    };
+    await openMatchRoom(store, opener, match as QuickPlayMatchRow, botStore());
+    expect(calls[0]).toMatchObject({
+      entrantBKey: 'u:900',
+      bots: [{ side: 'b', userId: 900, name: 'gesualdo_di_venosa', elo: 420 }],
+    });
+  });
+
+  it('queue status hands a lone player a bot match after the wait', async () => {
+    const authStore = new MemoryAuthStore();
+    const store = new MemoryQuickPlayStore();
+    const alice = await signUp(authStore, 'alice');
+    await joinQueue(store, alice.id, NOW);
+    const res = await handleQuickPlay(
+      req('GET', '/api/quickplay/queue/status', undefined, alice.cookie),
+      authStore,
+      store,
+      { ...ctx(), now: NOW + BOT_BACKFILL_MS + 1 },
+      undefined,
+      botStore(),
+    );
+    const body = (await res?.json()) as { queued: boolean; match: { side: string; room_code: string } | null };
+    expect(body.queued).toBe(false);
+    expect(body.match?.side).toBe('a');
+    expect(body.match?.room_code).toMatch(/^[A-Z0-9]{4}$/);
   });
 });

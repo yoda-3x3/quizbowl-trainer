@@ -8,6 +8,12 @@ account_id = "a457e22d87f72f70b620c3819db6f7c0"
 [ai]
 binding = "AI"
 
+# Bot activity (botActivity.ts): bots play a few simulated rated matches
+# every 10 minutes so the leaderboard keeps moving. Prod only: the other
+# envs share this D1 database, so they opt out below.
+[triggers]
+crons = ["*/10 * * * *"]
+
 [[durable_objects.bindings]]
 name = "ROOM"
 class_name = "Room"
@@ -52,6 +58,8 @@ migrations_dir = "workers/room/migrations"
 # -- qa: release candidate; auto-deploy on push to the `qa` branch -------
 [env.qa]
 name = "qa-quizbowl-rooms"
+[env.qa.triggers]
+crons = []
 [env.qa.ai]
 binding = "AI"
 [[env.qa.durable_objects.bindings]]
@@ -69,6 +77,8 @@ migrations_dir = "workers/room/migrations"
 # -- prev: staging / integration ----------------------------------------
 [env.prev]
 name = "prev-quizbowl-rooms"
+[env.prev.triggers]
+crons = []
 [env.prev.ai]
 binding = "AI"
 [[env.prev.durable_objects.bindings]]
@@ -86,6 +96,8 @@ migrations_dir = "workers/room/migrations"
 # -- dev: open sandbox, anything goes -----------------------------------
 [env.dev]
 name = "dev-quizbowl-rooms"
+[env.dev.triggers]
+crons = []
 [env.dev.ai]
 binding = "AI"
 [[env.dev.durable_objects.bindings]]

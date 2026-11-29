@@ -344,3 +344,13 @@ are attributed to whichever account signs in there first.
 A forum is planned for later. It should link post authors to `/#/u/<id>`
 (the `url` field of `/api/profile/:userId`) and can reuse `GET /api/tags` to
 show tags next to author names. Nothing forum-specific exists yet.
+
+## Bots (AI opponents + leaderboard population)
+
+- **Accounts.** 126 bot users (`role = 'bot'`, `pw_hash = '!'` so nobody can sign in as one) are seeded by `migrations/0011_bots.sql` from `workers/room/botRoster.ts`. `bots.test.ts` checks the two stay in sync. Their names are niche history, art, science and music references, and their ELOs span Serf to Baron, so the leaderboard and ELO chart are populated. The upper tiers are left open for humans. Bots are not flagged in the UI or in the room wire format.
+- **First admin.** `countUsers` ignores bots, so on a fresh database the first human still becomes admin.
+- **Skill model** (`bots.ts`): no LLM. A bot's level (1-5) comes from its ELO. When each question starts, the room decides whether the bot knows it and how far into the question it buzzes (a stronger bot buzzes earlier and knows more), or whether it negs on a guess. The Room DO alarm carries out the plan: a buzz, then an answer about 1-2.5 s later.
+- **Quick Play:** after `BOT_BACKFILL_MS` (12 s) alone in the public queue, the status poll pairs the player with a free bot near their ELO. The match is rated like any public match, and the bot's ELO moves too.
+- **Tournaments.** A TD can add bots to an open tournament before seeding (`POST /api/tournaments/:id/bracket/bots`). Bot-vs-bot bracket matches are decided on the spot by true strength (`botBrackets.ts`). A human-vs-bot match is played in a match room, and a participant can't self-report a win over a bot.
+- **Gauntlet.** `POST /api/tournaments/gauntlet` builds a solo 8-player bracket: the player plus 7 bots, weakest first.
+- **Activity.** A cron (`[triggers]` in `wrangler.toml`, prod only, since qa/prev/dev share the database) runs every 10 minutes. Each tick plays 4 simulated bot-vs-bot rated matches. Outcomes use each bot's seeded "true" ELO, so ratings drift around it rather than random-walking away. Test locally with `wrangler dev --test-scheduled`, then `curl "localhost:<port>/__scheduled?cron=*/10+*+*+*+*"`.
