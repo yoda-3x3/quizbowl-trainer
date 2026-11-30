@@ -358,3 +358,65 @@ export function useAdminProtests(
 
   return { data, loading, error, refresh, filter, setFilter };
 }
+
+// ---------------------------------------------------------------------------
+// Contact inbox
+// ---------------------------------------------------------------------------
+
+export type ContactInboxState = 'open' | 'resolved';
+
+export interface AdminContactMessage {
+  id: number;
+  /** Null for a signed-out (guest) sender. */
+  username: string | null;
+  kind: 'bug' | 'idea' | 'safety' | 'other';
+  body: string;
+  replyTo: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export async function listAdminContact(
+  state: ContactInboxState = 'open',
+): Promise<AdminContactMessage[]> {
+  const body = await getJson<{ messages: AdminContactMessage[] }>(
+    `/api/admin/contact?state=${state}`,
+  );
+  return body.messages ?? [];
+}
+
+export async function resolveAdminContact(id: number): Promise<void> {
+  await postJson<unknown>(`/api/admin/contact/${id}/resolve`, {});
+}
+
+export interface AdminContactHandle extends LoadableHandle<AdminContactMessage[]> {
+  state: ContactInboxState;
+  setState(s: ContactInboxState): void;
+}
+
+export function useAdminContact(
+  initialState: ContactInboxState = 'open',
+): AdminContactHandle {
+  const [state, setState] = useState<ContactInboxState>(initialState);
+  const [data, setData] = useState<AdminContactMessage[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await listAdminContact(state));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'failed to load');
+    } finally {
+      setLoading(false);
+    }
+  }, [state]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { data, loading, error, refresh, state, setState };
+}

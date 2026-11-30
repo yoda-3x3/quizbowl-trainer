@@ -42,6 +42,8 @@ import Leaderboard from './screens/Leaderboard';
 import { closeProfile, useProfileRoute, useStatsSync } from './profile';
 import Terms, { closeTerms, useTermsRoute } from './screens/Terms';
 import TermsGate from './TermsGate';
+import Contact from './screens/Contact';
+import { closeContact, useContactRoute } from './contact';
 
 type TabId = 'practice' | 'learn' | 'rooms' | 'tournaments' | 'leaderboard' | 'settings';
 type PracticeView = 'home' | PracticeMode;
@@ -67,7 +69,9 @@ export default function App() {
   // A profile (#/u/<id>) overlays whichever tab is open; the tab stays
   // mounted underneath so a live room survives a look at someone's profile.
   const profileId = useProfileRoute();
+  // #/terms and #/contact overlay the same way.
   const termsOpen = useTermsRoute();
+  const contactOpen = useContactRoute();
   useStatsSync(auth.user?.id);
 
   // Every screen change slides the new page in: forward from a later tab or
@@ -106,6 +110,10 @@ export default function App() {
           closeTerms();
           return;
         }
+        if (contactOpen) {
+          closeContact();
+          return;
+        }
         if (profileId !== null) {
           closeProfile();
           return;
@@ -121,7 +129,7 @@ export default function App() {
         if (tab === 'practice' && practice !== 'home') toHome();
       },
     }),
-    [practice, showHelp, showAdmin, tab, isAdmin, profileId, termsOpen],
+    [practice, showHelp, showAdmin, tab, isAdmin, profileId, termsOpen, contactOpen],
   );
   useShortcuts(shortcuts);
 
@@ -151,6 +159,10 @@ export default function App() {
         <div className="tab-page" key="terms">
           <Terms onExit={closeTerms} />
         </div>
+      ) : contactOpen ? (
+        <div className="tab-page" key="contact">
+          <Contact onExit={closeContact} />
+        </div>
       ) : profileId !== null ? (
         <div className="tab-page" key={`profile-${profileId}`}>
           <Profile userId={profileId} onExit={closeProfile} />
@@ -162,7 +174,9 @@ export default function App() {
       <div
         className="tab-page"
         key={tab === 'practice' ? `practice:${practice}` : tab}
-        style={profileId !== null || termsOpen ? { display: 'none' } : undefined}
+        style={
+          profileId !== null || termsOpen || contactOpen ? { display: 'none' } : undefined
+        }
       >
         {tab === 'practice' ? (
           <Practice
@@ -200,6 +214,7 @@ export default function App() {
         onSelect={(t) => {
           closeProfile();
           closeTerms();
+          closeContact();
           setTab(t);
         }}
       />
@@ -212,6 +227,8 @@ export default function App() {
           aria-label={`${myRank.rank.label}, ${myRank.elo} ELO. Open the leaderboard`}
           onClick={() => {
             closeProfile();
+            closeTerms();
+            closeContact();
             setTab('leaderboard');
           }}
         >

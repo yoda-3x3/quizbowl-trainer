@@ -20,15 +20,17 @@ import AdminUsers from './admin/Users';
 import AdminRooms from './admin/Rooms';
 import AdminPackets from './admin/Packets';
 import AdminProtests from './admin/Protests';
+import AdminInbox from './admin/Inbox';
 import '../admin.css';
 
-export type AdminTab = 'users' | 'rooms' | 'packets' | 'protests';
+export type AdminTab = 'users' | 'rooms' | 'packets' | 'protests' | 'inbox';
 
 const TABS: Array<{ id: AdminTab; label: string }> = [
   { id: 'users', label: 'Users' },
   { id: 'rooms', label: 'Rooms' },
   { id: 'packets', label: 'Packets' },
   { id: 'protests', label: 'Protests' },
+  { id: 'inbox', label: 'Inbox' },
 ];
 
 export interface AdminProps {
@@ -96,6 +98,7 @@ export default function Admin({ onExit }: AdminProps) {
             {tab === 'rooms' ? <AdminRooms /> : null}
             {tab === 'packets' ? <AdminPackets /> : null}
             {tab === 'protests' ? <AdminProtests /> : null}
+            {tab === 'inbox' ? <AdminInbox /> : null}
           </div>
         )}
       </div>
