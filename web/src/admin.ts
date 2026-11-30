@@ -12,6 +12,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuthRole } from './auth';
+import type {
+  AdminChatMessageView,
+  ReportReason,
+} from '../workers/room/chatTypes';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -357,4 +361,189 @@ export function useAdminProtests(
   }, [refresh]);
 
   return { data, loading, error, refresh, filter, setFilter };
+}
+
+// ---------------------------------------------------------------------------
+// Chat moderation (contract: chat-contract.md "Admin REST")
+// ---------------------------------------------------------------------------
+
+export type AdminChatMessage = AdminChatMessageView;
+export type ChatReportState = 'pending' | 'resolved';
+export type ChatMuteDuration = '1h' | '24h' | '7d' | 'perm';
+
+export interface AdminChatReporter {
+  username: string;
+  reason: ReportReason;
+  note: string | null;
+  createdAt: number;
+}
+
+export interface AdminChatReport {
+  message: AdminChatMessageView;
+  /** Up to 3 messages just before the reported one, same channel, oldest first. */
+  context: AdminChatMessageView[];
+  reporters: AdminChatReporter[];
+  count: number;
+  /** Both participants for a dm:* channel (ascending id), else []. */
+  channelUsers: Array<{ userId: number; username: string }>;
+}
+
+export interface AdminChatMute {
+  userId: number;
+  username: string;
+  mutedUntil: number;
+}
+
+export interface AdminChatUser {
+  userId: number;
+  username: string;
+  role: string;
+}
+
+export interface AdminDmThread {
+  peerId: number;
+  peerUsername: string;
+  status: 'open' | 'request';
+  suppressed: boolean;
+  lastMessageAt: number | null;
+  count: number;
+}
+
+export async function listChatReports(
+  state: ChatReportState = 'pending',
+): Promise<AdminChatReport[]> {
+  const body = await getJson<{ reports: AdminChatReport[] }>(
+    `/api/admin/chat/reports?state=${state}`,
+  );
+  return body.reports ?? [];
+}
+
+/**
+ * Closes a report. 'mute' also mutes the sender for `duration` and deletes
+ * the message, so the report leaves the pending list like the other two.
+ */
+export async function resolveChatReport(
+  messageId: number,
+  action: 'dismiss' | 'delete',
+): Promise<void>;
+export async function resolveChatReport(
+  messageId: number,
+  action: 'mute',
+  duration: ChatMuteDuration,
+): Promise<void>;
+export async function resolveChatReport(
+  messageId: number,
+  action: 'dismiss' | 'delete' | 'mute',
+  duration?: ChatMuteDuration,
+): Promise<void> {
+  const body = action === 'mute' ? { action, duration } : { action };
+  await postJson<unknown>(`/api/admin/chat/reports/${messageId}/resolve`, body);
+}
+
+export async function deleteChatMessage(messageId: number): Promise<void> {
+  await postJson<unknown>(`/api/admin/chat/messages/${messageId}/delete`, {});
+}
+
+export async function muteChatUser(
+  userId: number,
+  duration: ChatMuteDuration,
+): Promise<void> {
+  await postJson<unknown>(`/api/admin/chat/users/${userId}/mute`, { duration });
+}
+
+export async function unmuteChatUser(userId: number): Promise<void> {
+  await postJson<unknown>(`/api/admin/chat/users/${userId}/unmute`, {});
+}
+
+export async function listChatMutes(): Promise<AdminChatMute[]> {
+  const body = await getJson<{ users: AdminChatMute[] }>('/api/admin/chat/mutes');
+  return body.users ?? [];
+}
+
+export async function searchChatUsers(q: string): Promise<AdminChatUser[]> {
+  const body = await getJson<{ users: AdminChatUser[] }>(
+    `/api/admin/chat/users?q=${encodeURIComponent(q)}`,
+  );
+  return body.users ?? [];
+}
+
+export async function listUserDmThreads(userId: number): Promise<AdminDmThread[]> {
+  const body = await getJson<{ threads: AdminDmThread[] }>(
+    `/api/admin/chat/dms?userId=${userId}`,
+  );
+  return body.threads ?? [];
+}
+
+/** Oldest -> newest. `before` pages further back (a message id). */
+export async function listDmThreadMessages(
+  a: number,
+  b: number,
+  before?: number,
+): Promise<AdminChatMessageView[]> {
+  const qs = before !== undefined ? `?before=${before}` : '';
+  const body = await getJson<{ messages: AdminChatMessageView[] }>(
+    `/api/admin/chat/dms/${a}/${b}${qs}`,
+  );
+  return body.messages ?? [];
+}
+
+/** chatPolicy.PERMANENT_MUTE is Date's max; anything past year 9999 reads as permanent. */
+export function isPermanentMute(until: number): boolean {
+  return until >= 8_640_000_000_000_000 || until > Date.UTC(9999, 11, 31, 23, 59, 59);
+}
+
+export interface AdminChatReportsHandle extends LoadableHandle<AdminChatReport[]> {
+  state: ChatReportState;
+  setState(s: ChatReportState): void;
+}
+
+export function useAdminChatReports(
+  initial: ChatReportState = 'pending',
+): AdminChatReportsHandle {
+  const [state, setState] = useState<ChatReportState>(initial);
+  const [data, setData] = useState<AdminChatReport[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await listChatReports(state));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'failed to load');
+    } finally {
+      setLoading(false);
+    }
+  }, [state]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { data, loading, error, refresh, state, setState };
+}
+
+export function useAdminChatMutes(): LoadableHandle<AdminChatMute[]> {
+  const [data, setData] = useState<AdminChatMute[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await listChatMutes());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'failed to load');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { data, loading, error, refresh };
 }
