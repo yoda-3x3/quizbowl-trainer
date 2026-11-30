@@ -171,7 +171,7 @@ function sessionCookieOf(response: Response): string | null {
 
 async function signUp(authStore: AuthStore, username: string, now = NOW): Promise<{ id: number; cookie: string }> {
   const res = await handleAuth(
-    req('POST', '/api/auth/signup', { username, password: 'password1' }),
+    req('POST', '/api/auth/signup', { username, password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx({ now }),
   );

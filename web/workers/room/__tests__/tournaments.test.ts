@@ -270,14 +270,14 @@ async function seed(now: number = NOW): Promise<Seeded> {
 
   // First signup is seeded as admin.
   const aRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx({ now }),
   );
   const aliceCookie = `session=${sessionCookieOf(aRes as Response) ?? ''}`;
 
   const bRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx({ now }),
   );
@@ -1143,7 +1143,7 @@ describe('GET /api/tournaments/:id/questions/:seq', () => {
     const seeded = await startedTournamentWith();
     // carol is signed in (first seeded user after alice/bob/<admin flag>)
     const authRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'carol', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'carol', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       seeded.authStore,
       ctx(),
     );
@@ -1326,7 +1326,7 @@ describe('POST /api/tournaments/:id/attempts', () => {
   it('403s a signed-in non-player', async () => {
     const seeded = await startedTournamentWith();
     const authRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'carol', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'carol', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       seeded.authStore,
       ctx(),
     );

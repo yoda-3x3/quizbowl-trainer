@@ -346,21 +346,21 @@ async function seed(): Promise<Seeded> {
 
   // First signup is seeded as admin.
   const aRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx(),
   );
   const aliceCookie = cookieHeaderOf(aRes as Response) ?? '';
 
   const bRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx(),
   );
   const bobCookie = cookieHeaderOf(bRes as Response) ?? '';
 
   const cRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'carol', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'carol', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx(),
   );

@@ -112,14 +112,14 @@ describe('signUp', () => {
     stubFetch(async () =>
       jsonResponse({ user: { id: 1, username: 'alice', role: 'admin' } }),
     );
-    const user = await signUp('alice', 'password1');
+    const user = await signUp('alice', 'password1', { acceptTerms: true, birthYear: 2000 });
     expect(user.username).toBe('alice');
     expect(getAuthState().user?.role).toBe('admin');
   });
 
   it('surfaces 409 as an error, throws, and leaves the user null', async () => {
     stubFetch(async () => jsonResponse({ error: 'username taken' }, 409));
-    await expect(signUp('alice', 'password1')).rejects.toThrow('username taken');
+    await expect(signUp('alice', 'password1', { acceptTerms: true, birthYear: 2000 })).rejects.toThrow('username taken');
     expect(getAuthState().error).toBe('username taken');
     expect(getAuthState().user).toBeNull();
   });

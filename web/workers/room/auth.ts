@@ -1,7 +1,8 @@
 /**
  * Auth endpoints for the Rooms Worker.
  *
- * The four routes are POST signup, POST signin, POST signout and GET me. They
+ * The routes are POST signup, signin, signout, accept-terms and tour-done, and
+ * GET me. They
  * live here so the Durable Object code in room.ts stays focused on rooms; the
  * entry worker in index.ts dispatches /api/auth/* to handleAuth().
  *
@@ -11,6 +12,7 @@
  */
 
 import { hash, verify } from './password';
+import { TOS_VERSION, ageGateError } from './terms';
 import {
   SESSION_TTL_MS,
   newSessionToken,
@@ -34,12 +36,34 @@ export interface StoredUser {
   bannedAt: number | null;
   /** An AI player account (users.role = 'bot'). Only admins ever see this. */
   isBot?: boolean;
+  /** TOS_VERSION last accepted (users.tos_version), null if never. */
+  tosVersion?: string | null;
+  /** users.tour_done_at, null until the walkthrough is finished or skipped. */
+  tourDoneAt?: number | null;
+  /** Asked at signup only; null for accounts made before the age gate. */
+  birthYear?: number | null;
 }
 
 export interface PublicUser {
   id: number;
   username: string;
   role: Role;
+}
+
+/**
+ * The signed-in user's own view of their account, returned by signup, signin
+ * and me. PublicUser stays as-is because other modules embed it.
+ */
+export interface AccountUser extends PublicUser {
+  tosVersion: string | null;
+  tourDone: boolean;
+}
+
+/** Terms fields stored with a new account. */
+export interface SignupTerms {
+  tosVersion: string;
+  tosAcceptedAt: number;
+  birthYear: number;
 }
 
 export interface StoredSession {
@@ -60,7 +84,12 @@ export interface AuthStore {
     pwHash: string,
     role: Role,
     createdAt: number,
+    terms?: SignupTerms,
   ): Promise<number>;
+  /** Records that a user accepted `version` at `at`. Optional for test doubles. */
+  setTosAccepted?(userId: number, version: string, at: number): Promise<void>;
+  /** Records that a user finished (or skipped) the walkthrough. Optional for test doubles. */
+  setTourDone?(userId: number, at: number): Promise<void>;
   createSession(
     token: string,
     userId: number,
@@ -160,7 +189,7 @@ export function d1Store(db: D1Database): AuthStore {
     async findUserByUsername(username) {
       const row = await db
         .prepare(
-          'SELECT id, username, pw_hash, role, created_at, banned_at FROM users WHERE username = ?',
+          'SELECT id, username, pw_hash, role, created_at, banned_at, tos_version, tour_done_at, birth_year FROM users WHERE username = ?',
         )
         .bind(username)
         .first<Record<string, unknown>>();
@@ -173,13 +202,16 @@ export function d1Store(db: D1Database): AuthStore {
         isBot: row.role === 'bot',
         createdAt: num(row.created_at),
         bannedAt: row.banned_at == null ? null : num(row.banned_at),
+        tosVersion: row.tos_version == null ? null : String(row.tos_version),
+        tourDoneAt: row.tour_done_at == null ? null : num(row.tour_done_at),
+        birthYear: row.birth_year == null ? null : num(row.birth_year),
       };
     },
 
     async findUserById(id) {
       const row = await db
         .prepare(
-          'SELECT id, username, pw_hash, role, created_at, banned_at FROM users WHERE id = ?',
+          'SELECT id, username, pw_hash, role, created_at, banned_at, tos_version, tour_done_at, birth_year FROM users WHERE id = ?',
         )
         .bind(id)
         .first<Record<string, unknown>>();
@@ -192,18 +224,43 @@ export function d1Store(db: D1Database): AuthStore {
         isBot: row.role === 'bot',
         createdAt: num(row.created_at),
         bannedAt: row.banned_at == null ? null : num(row.banned_at),
+        tosVersion: row.tos_version == null ? null : String(row.tos_version),
+        tourDoneAt: row.tour_done_at == null ? null : num(row.tour_done_at),
+        birthYear: row.birth_year == null ? null : num(row.birth_year),
       };
     },
 
-    async createUser(username, pwHash, role, createdAt) {
+    async createUser(username, pwHash, role, createdAt, terms) {
       const res = await db
         .prepare(
-          'INSERT INTO users (username, pw_hash, role, created_at) VALUES (?, ?, ?, ?)',
+          'INSERT INTO users (username, pw_hash, role, created_at, tos_version, tos_accepted_at, birth_year) VALUES (?, ?, ?, ?, ?, ?, ?)',
         )
-        .bind(username, pwHash, role, createdAt)
+        .bind(
+          username,
+          pwHash,
+          role,
+          createdAt,
+          terms?.tosVersion ?? null,
+          terms?.tosAcceptedAt ?? null,
+          terms?.birthYear ?? null,
+        )
         .run();
       const meta = (res as { meta?: { last_row_id?: number } }).meta;
       return num(meta?.last_row_id);
+    },
+
+    async setTosAccepted(userId, version, at) {
+      await db
+        .prepare('UPDATE users SET tos_version = ?, tos_accepted_at = ? WHERE id = ?')
+        .bind(version, at, userId)
+        .run();
+    },
+
+    async setTourDone(userId, at) {
+      await db
+        .prepare('UPDATE users SET tour_done_at = ? WHERE id = ?')
+        .bind(at, userId)
+        .run();
     },
 
     async createSession(token, userId, createdAt, expiresAt) {
@@ -257,6 +314,8 @@ function json(body: unknown, status = 200, extra?: HeadersInit): Response {
 interface Credentials {
   username: string;
   password: string;
+  /** The whole parsed body, for signup's extra fields. */
+  body: Record<string, unknown>;
 }
 
 async function readCredentials(request: Request): Promise<Credentials | null> {
@@ -266,7 +325,7 @@ async function readCredentials(request: Request): Promise<Credentials | null> {
     const b = body as Record<string, unknown>;
     const username = typeof b.username === 'string' ? b.username : '';
     const password = typeof b.password === 'string' ? b.password : '';
-    return { username, password };
+    return { username, password, body: b };
   } catch {
     return null;
   }
@@ -276,12 +335,19 @@ function toPublicUser(u: StoredUser): PublicUser {
   return { id: u.id, username: u.username, role: u.role };
 }
 
-/** Looks up the user that owns the session cookie on a request, or null. */
-export async function authenticate(
+function toAccountUser(u: StoredUser): AccountUser {
+  return {
+    ...toPublicUser(u),
+    tosVersion: u.tosVersion ?? null,
+    tourDone: u.tourDoneAt != null,
+  };
+}
+
+async function authenticateStored(
   request: Request,
   store: AuthStore,
   now: number,
-): Promise<{ user: PublicUser; token: string } | null> {
+): Promise<{ user: StoredUser; token: string } | null> {
   const token = parseSessionCookie(request.headers.get('cookie'));
   if (!token) return null;
   const session = await store.findSession(token);
@@ -290,7 +356,17 @@ export async function authenticate(
   const user = await store.findUserById(session.userId);
   if (!user) return null;
   if (user.bannedAt != null) return null;
-  return { user: toPublicUser(user), token };
+  return { user, token };
+}
+
+/** Looks up the user that owns the session cookie on a request, or null. */
+export async function authenticate(
+  request: Request,
+  store: AuthStore,
+  now: number,
+): Promise<{ user: PublicUser; token: string } | null> {
+  const auth = await authenticateStored(request, store, now);
+  return auth ? { user: toPublicUser(auth.user), token: auth.token } : null;
 }
 
 /**
@@ -325,6 +401,13 @@ async function handleSignup(
   const pErr = validatePassword(creds.password);
   if (pErr) return json({ error: pErr }, 400);
 
+  // Terms and the age gate run before any write: an under-13 signup stores nothing.
+  if (creds.body.acceptTerms !== true)
+    return json({ error: 'You need to agree to the Terms of Service.' }, 400);
+  const birthYear = creds.body.birthYear;
+  const ageErr = ageGateError(birthYear, ctx.now);
+  if (ageErr) return json({ error: ageErr }, 400);
+
   const existing = await store.findUserByUsername(creds.username);
   if (existing) return json({ error: 'username taken' }, 409);
 
@@ -333,13 +416,25 @@ async function handleSignup(
   const role: Role = existingCount === 0 ? 'admin' : 'user';
 
   const pwHash = await hash(creds.password);
-  const id = await store.createUser(creds.username, pwHash, role, ctx.now);
+  const id = await store.createUser(creds.username, pwHash, role, ctx.now, {
+    tosVersion: TOS_VERSION,
+    tosAcceptedAt: ctx.now,
+    birthYear: birthYear as number,
+  });
 
   const token = newSessionToken();
   await store.createSession(token, id, ctx.now, ctx.now + SESSION_TTL_MS);
 
   return json(
-    { user: { id, username: creds.username, role } },
+    {
+      user: {
+        id,
+        username: creds.username,
+        role,
+        tosVersion: TOS_VERSION,
+        tourDone: false,
+      } satisfies AccountUser,
+    },
     200,
     { 'set-cookie': serializeSessionCookie(token) },
   );
@@ -377,7 +472,7 @@ async function handleSignin(
   const token = newSessionToken();
   await store.createSession(token, user.id, ctx.now, ctx.now + SESSION_TTL_MS);
 
-  return json({ user: toPublicUser(user) }, 200, {
+  return json({ user: toAccountUser(user) }, 200, {
     'set-cookie': serializeSessionCookie(token),
   });
 }
@@ -398,9 +493,45 @@ async function handleMe(
   store: AuthStore,
   ctx: RequestContext,
 ): Promise<Response> {
-  const auth = await authenticate(request, store, ctx.now);
+  const auth = await authenticateStored(request, store, ctx.now);
   if (!auth) return json({ error: 'not signed in' }, 401);
-  return json({ user: auth.user });
+  return json({ user: toAccountUser(auth.user) });
+}
+
+async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body = (await request.json()) as unknown;
+    return body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function handleAcceptTerms(
+  request: Request,
+  store: AuthStore,
+  ctx: RequestContext,
+): Promise<Response> {
+  const auth = await authenticateStored(request, store, ctx.now);
+  if (!auth) return json({ error: 'not signed in' }, 401);
+  const body = await readJsonObject(request);
+  if (body.version !== TOS_VERSION)
+    return json({ error: 'Those terms are out of date. Reload and try again.' }, 400);
+  if (!store.setTosAccepted) return json({ error: 'not available' }, 500);
+  await store.setTosAccepted(auth.user.id, TOS_VERSION, ctx.now);
+  return json({ ok: true });
+}
+
+async function handleTourDone(
+  request: Request,
+  store: AuthStore,
+  ctx: RequestContext,
+): Promise<Response> {
+  const auth = await authenticateStored(request, store, ctx.now);
+  if (!auth) return json({ error: 'not signed in' }, 401);
+  if (!store.setTourDone) return json({ error: 'not available' }, 500);
+  await store.setTourDone(auth.user.id, ctx.now);
+  return json({ ok: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -438,6 +569,16 @@ export async function handleAuth(
     if (request.method !== 'GET')
       return json({ error: 'method not allowed' }, 405);
     return handleMe(request, store, ctx);
+  }
+  if (path === '/api/auth/accept-terms') {
+    if (request.method !== 'POST')
+      return json({ error: 'method not allowed' }, 405);
+    return handleAcceptTerms(request, store, ctx);
+  }
+  if (path === '/api/auth/tour-done') {
+    if (request.method !== 'POST')
+      return json({ error: 'method not allowed' }, 405);
+    return handleTourDone(request, store, ctx);
   }
   return null;
 }
