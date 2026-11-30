@@ -7,14 +7,13 @@
  * over a plain dim backdrop.
  *
  * The copy describes what the screens actually do; keep it in step with them.
- *
- * TODO: add a Chat step (after Rooms) once the chat PR lands.
  */
 
 export type TourTab =
   | 'practice'
   | 'learn'
   | 'rooms'
+  | 'chat'
   | 'tournaments'
   | 'leaderboard'
   | 'settings';
@@ -56,6 +55,13 @@ export const TOUR_STEPS: readonly TourStep[] = [
     targets: [tabTarget('rooms')],
     title: 'Rooms',
     body: 'Create a room and share its four-letter code, or type a friend’s code to join. Everyone hears the same question and races to buzz.',
+  },
+  {
+    id: 'chat',
+    tab: 'chat',
+    targets: [tabTarget('chat')],
+    title: 'Chat',
+    body: 'Talk in the lobby, message friends, and chat inside rooms and matches (chat pauses while a question is read). Tap ⋯ on any message to report or block someone.',
   },
   {
     id: 'quickplay',

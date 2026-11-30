@@ -103,6 +103,7 @@ describe('TOUR_STEPS', () => {
       'practice',
       'learn',
       'rooms',
+      'chat',
       'quickplay',
       'tournaments',
       'ranks',

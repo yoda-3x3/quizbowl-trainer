@@ -51,6 +51,24 @@ import { TossupQueue, defaultFilters } from '../../src/data/qbreader';
 import { d1BracketStore, recordBracketMatchResult } from './brackets';
 import { d1RatingStore } from './ratings';
 import { d1QuickPlayStore, recordQuickPlayMatchResult } from './quickplay';
+import type { ChatMessageView, ChatStore } from './chatTypes';
+import { roomChannel } from './chatTypes';
+import { d1ChatStore } from './chatStore';
+import { filterMessage } from './chatFilter';
+import { pickBotLine } from './botChat';
+import {
+  botChatAfterCommit,
+  botChatOnHumanJoin,
+  botChatWake,
+  chatRecipients,
+  clearBotLine,
+  loadJoinChat,
+  queueBotLine,
+  sendRoomChat,
+  setChatLock,
+  takeDueBotLine,
+  type BotLineRequest,
+} from './roomChat';
 
 export interface Env {
   ROOM: DurableObjectNamespace;
@@ -77,6 +95,9 @@ export class Room implements DurableObject {
   private sessions = new Map<WebSocket, string>();
   /** Account id per socket, from the Worker-set USER_ID_HEADER on upgrade. */
   private socketUsers = new Map<WebSocket, number>();
+  /** Per signed-in socket: user ids in a block relation with it, loaded on join. */
+  private socketBlocks = new Map<WebSocket, Set<number>>();
+  private chatStoreCache: ChatStore | null = null;
   private queue = new TossupQueue(defaultFilters());
   private wpm = DEFAULT_WPM;
   private lastActivity = Date.now();
@@ -202,6 +223,23 @@ export class Room implements DurableObject {
       return Response.json({ ok: true });
     }
 
+    // Internal: a moderator (or the report threshold) removed a room:* chat
+    // message; tell everyone here to drop it.
+    if (url.pathname.endsWith('/__internal/chat-delete')) {
+      const presented = request.headers.get('x-internal-secret') ?? '';
+      const expected = this.env.INTERNAL_SECRET ?? '';
+      if (expected.length === 0 || !constantTimeEquals(presented, expected)) {
+        return new Response('forbidden', { status: 403 });
+      }
+      const body = (await request.json().catch(() => ({}))) as { messageId?: unknown };
+      const messageId = Number(body.messageId);
+      if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+        return Response.json({ error: 'bad messageId' }, { status: 400 });
+      }
+      this.broadcast({ t: 'chatDeleted', messageId });
+      return Response.json({ ok: true });
+    }
+
     return new Response('not found', { status: 404 });
   }
 
@@ -254,6 +292,8 @@ export class Room implements DurableObject {
         snapshot: snapshot(this.room, now),
       });
       await this.commit(out, ws);
+      await this.sendJoinChat(ws, now);
+      await this.maybeQueueBotLine(botChatOnHumanJoin(this.room, id, Math.random));
       return;
     }
 
@@ -293,6 +333,20 @@ export class Room implements DurableObject {
         await this.commit(nextQuestion(this.room, now), ws);
         return;
 
+      case 'chat':
+        await this.handleChat(ws, msg.body, now);
+        return;
+
+      case 'chatLock': {
+        const r = setChatLock(this.room, playerId, this.socketUsers.get(ws), msg.lockDuringQuestions);
+        if (!r.ok) {
+          this.sendTo(ws, { t: 'error', message: r.error });
+          return;
+        }
+        await this.commit({ messages: [{ t: 'state', snapshot: snapshot(this.room, now) }] }, ws);
+        return;
+      }
+
       default:
         this.sendTo(ws, { t: 'error', message: 'unknown message' });
     }
@@ -302,6 +356,7 @@ export class Room implements DurableObject {
     const playerId = this.sessions.get(ws);
     this.sessions.delete(ws);
     this.socketUsers.delete(ws);
+    this.socketBlocks.delete(ws);
     if (!playerId) return;
     // Only mark away if they have no other socket open.
     const stillHere = [...this.sessions.values()].includes(playerId);
@@ -347,6 +402,10 @@ export class Room implements DurableObject {
 
   async alarm(): Promise<void> {
     const now = Date.now();
+
+    // A bot's queued chat line (only ever armed while chat is unlocked, so it
+    // never coincides with a game deadline). Swallows its own D1 errors.
+    await this.deliverDueBotLine(now);
 
     // An AI opponent buzzing or answering on schedule.
     const botOut = botTick(this.room, now);
@@ -394,6 +453,7 @@ export class Room implements DurableObject {
    *   in the room that somebody's buzz lost.
    */
   private async commit(out: Outcome, origin?: WebSocket): Promise<void> {
+    const sent: ServerMessage[] = [...out.messages];
     for (const m of out.messages) {
       if (m.t === 'error' && origin) this.sendTo(origin, m);
       else this.broadcast(m);
@@ -404,7 +464,12 @@ export class Room implements DurableObject {
     if (this.room.phase === 'reading' && everyoneLockedOut(this.room)) {
       const done = abandonQuestion(this.room, Date.now());
       for (const m of done.messages) this.broadcast(m);
+      sent.push(...done.messages);
     }
+
+    // Bot chatter bookkeeping is pure and mutates this.room, so it must run
+    // before the put below.
+    const botLine = botChatAfterCommit(this.room, sent, Math.random);
 
     await this.ctx.storage.put('room', this.room);
     // A commit may have changed the connected player count; keep the live row
@@ -412,6 +477,7 @@ export class Room implements DurableObject {
     await this.touchLive(Date.now());
     await this.reportMatchResultIfOver(Date.now());
     await this.rearm();
+    await this.maybeQueueBotLine(botLine);
   }
 
   /**
@@ -478,7 +544,9 @@ export class Room implements DurableObject {
    * with an alarm for its real next deadline.
    */
   private async rearm(): Promise<void> {
-    const wake = nextWake(this.room, Date.now());
+    const game = nextWake(this.room, Date.now());
+    const chat = botChatWake(this.room);
+    const wake = game === null ? chat : chat === null ? game : Math.min(game, chat);
     if (wake === null) {
       await this.ctx.storage.deleteAlarm();
       return;
@@ -503,6 +571,129 @@ export class Room implements DurableObject {
       ws.send(JSON.stringify(message));
     } catch {
       this.sessions.delete(ws);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Room chat (decisions live in roomChat.ts). D1 errors are caught and
+  // logged here: chat failing must never stall the game.
+  // -------------------------------------------------------------------------
+
+  private chatStore(): ChatStore | null {
+    if (this.chatStoreCache) return this.chatStoreCache;
+    if (!this.env.DB) return null;
+    try {
+      this.chatStoreCache = d1ChatStore(this.env.DB);
+    } catch (err) {
+      console.error('chat store unavailable', err);
+    }
+    return this.chatStoreCache;
+  }
+
+  private async handleChat(ws: WebSocket, body: unknown, now: number): Promise<void> {
+    const store = this.chatStore();
+    try {
+      const res = await sendRoomChat({ store, s: this.room, userId: this.socketUsers.get(ws), body, now });
+      if (!res.ok) {
+        this.sendTo(ws, res.reply);
+        return;
+      }
+      if (store) await this.broadcastChat(res.message, store);
+    } catch (err) {
+      console.error('room chat send failed', err);
+      this.sendTo(ws, { t: 'error', message: 'chat is unavailable right now' });
+    }
+  }
+
+  /** Recent history plus this socket's block list, right after `welcome`. */
+  private async sendJoinChat(ws: WebSocket, now: number): Promise<void> {
+    const store = this.chatStore();
+    const viewer = this.socketUsers.get(ws);
+    let messages: ChatMessageView[] = [];
+    if (store) {
+      try {
+        const { history, blocked } = await loadJoinChat(store, this.room.code, viewer, now);
+        messages = history;
+        if (viewer) this.socketBlocks.set(ws, blocked);
+      } catch (err) {
+        console.error('room chat history failed', err);
+      }
+    }
+    this.sendTo(ws, { t: 'chatHistory', messages });
+  }
+
+  /**
+   * Fan a stored message out to every joined socket not in a block relation
+   * with the sender: the viewer's list cached on join, plus the sender's
+   * current list so a block made after that join still applies.
+   */
+  private async broadcastChat(message: ChatMessageView, store: ChatStore): Promise<void> {
+    let senderBlocked = new Set<number>();
+    try {
+      senderBlocked = new Set(await store.blockedPeers(message.userId));
+    } catch (err) {
+      console.error('chat block lookup failed', err);
+    }
+    const viewers = [...this.sessions.keys()].map((ws) => ({
+      key: ws,
+      userId: this.socketUsers.get(ws),
+      blocked: this.socketBlocks.get(ws),
+    }));
+    const out: ServerMessage = { t: 'chat', message };
+    const payload = JSON.stringify(out);
+    for (const ws of chatRecipients(viewers, message.userId, senderBlocked)) {
+      try {
+        ws.send(payload);
+      } catch {
+        this.sessions.delete(ws);
+      }
+    }
+  }
+
+  /** Turn a bot-chat decision into a queued line (the alarm delivers it). */
+  private async maybeQueueBotLine(req: BotLineRequest | null): Promise<void> {
+    if (!req) return;
+    const store = this.chatStore();
+    if (!store) return;
+    try {
+      let opponent: string | undefined;
+      if (req.opponentUserId) opponent = (await store.getActor(req.opponentUserId))?.username;
+      const line = pickBotLine(req.botUserId, req.moment, Math.random, {
+        ...(opponent ? { opponent } : {}),
+        ...(req.category ? { category: req.category } : {}),
+      });
+      if (!queueBotLine(this.room, req, line, Date.now(), Math.random)) return;
+      await this.ctx.storage.put('room', this.room);
+      await this.rearm();
+    } catch (err) {
+      console.error('bot chat queue failed', err);
+    }
+  }
+
+  /** From the alarm: post a due bot line as a normal persisted message. */
+  private async deliverDueBotLine(now: number): Promise<void> {
+    if (!this.room.botChat?.pending) return;
+    if (this.sessions.size === 0) {
+      clearBotLine(this.room);
+      await this.ctx.storage.put('room', this.room);
+      return;
+    }
+    const due = takeDueBotLine(this.room, now);
+    await this.ctx.storage.put('room', this.room);
+    if (!due) return;
+    const store = this.chatStore();
+    const filtered = filterMessage(due.body);
+    if (!store || !filtered.ok) return;
+    try {
+      const message = await store.insertMessage({
+        channel: roomChannel(this.room.code),
+        userId: due.botUserId,
+        body: filtered.body,
+        createdAt: now,
+      });
+      await this.broadcastChat(message, store);
+    } catch (err) {
+      console.error('bot chat post failed', err);
     }
   }
 

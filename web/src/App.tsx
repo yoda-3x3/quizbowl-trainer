@@ -6,7 +6,8 @@
  * history model for nothing. Practice keeps its own sub-view, so leaving the
  * tab and coming back lands where you were.
  *
- * The bottom bar is Practice / Learn / Rooms / Tournaments / Settings.
+ * The bottom bar is Practice / Learn / Rooms / Chat / Tournaments / Ranks /
+ * Settings (seven tabs; Chat.css tightens the labels so they fit at 390px).
  * Tournaments earns its own top-level tab because hosting, joining and the
  * protest flow all live under it; see NOTES.md for the deviation from the
  * earlier four-tab brief. Ear training, OAC match and packet import stay as
@@ -16,7 +17,15 @@
  * multiplayer screen, which already works against the Durable Object.
  */
 
-import { useMemo, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import Home, { type PracticeMode } from './screens/Home';
 import Tossup from './screens/Tossup';
 import Bonus from './screens/Bonus';
@@ -45,14 +54,20 @@ import TermsGate from './TermsGate';
 import Contact from './screens/Contact';
 import { closeContact, useContactRoute } from './contact';
 import Tour from './tour/Tour';
+import { ChatProvider, useChat } from './chat/ChatProvider';
+import ChatScreen from './chat/ChatScreen';
+import ChatBubble from './chat/ChatBubble';
+import { badgeCount } from './chat/state';
 
-type TabId = 'practice' | 'learn' | 'rooms' | 'tournaments' | 'leaderboard' | 'settings';
+type TabId = 'practice' | 'learn' | 'rooms' | 'chat' | 'tournaments' | 'leaderboard' | 'settings';
 type PracticeView = 'home' | PracticeMode;
 
+// Chat must stay the 4th tab: Chat.css paints its unread badge by position.
 const TABS: readonly TabItem<TabId>[] = [
   { id: 'practice', label: 'Practice', glyph: '▶' },
   { id: 'learn', label: 'Learn', glyph: '◈' },
   { id: 'rooms', label: 'Rooms', glyph: '▦' },
+  { id: 'chat', label: 'Chat', glyph: '✉' },
   { id: 'tournaments', label: 'Tourneys', glyph: '♛' },
   { id: 'leaderboard', label: 'Ranks', glyph: '♔' },
   { id: 'settings', label: 'Settings', glyph: '⚙' },
@@ -88,6 +103,17 @@ export default function App() {
   };
   const toHome = () => setPractice('home');
   const isAdmin = auth.user?.role === 'admin';
+  // Unread DMs + requests, mirrored up from ChatProvider for the tab badge.
+  const [chatUnread, setChatUnread] = useState(0);
+  // "Message" / "Open full chat" switch tabs from deep inside the chat UI.
+  const setTabRef = useRef(setTab);
+  setTabRef.current = setTab;
+  const openChatTab = useCallback(() => {
+    closeProfile();
+    closeTerms();
+    closeContact();
+    setTabRef.current('chat');
+  }, []);
 
   // Global shortcuts. Tossup owns Space (buzz) and Enter (next) in its own
   // phase-aware handler, so those are deliberately absent here; the two never
@@ -99,9 +125,10 @@ export default function App() {
       '1': () => setTab('practice'),
       '2': () => setTab('learn'),
       '3': () => setTab('rooms'),
-      '4': () => setTab('tournaments'),
-      '5': () => setTab('leaderboard'),
-      '6': () => setTab('settings'),
+      '4': () => setTab('chat'),
+      '5': () => setTab('tournaments'),
+      '6': () => setTab('leaderboard'),
+      '7': () => setTab('settings'),
       a: () => {
         if (isAdmin) setShowAdmin(true);
       },
@@ -145,116 +172,143 @@ export default function App() {
     );
   }
 
+  const chatBadgeStyle =
+    chatUnread > 0
+      ? ({ '--chat-tab-badge': `"${chatUnread > 99 ? '99+' : chatUnread}"` } as CSSProperties)
+      : undefined;
+
   return (
-    <div className="app" data-theme={theme} data-ranked={myRank ? '' : undefined}>
-      <ThemeBackdrop
-        theme={theme}
-        rank={myRank && settings.rankBackdrop ? myRank.rank : null}
-      />
-      {/* `key={tab}` remounts this wrapper on every tab switch, which is
-          what makes the entrance animation below replay each time — without
-          it, React would just patch the existing DOM and no transition would
-          fire. Each tab's own component is prop-driven from state that lives
-          in App (practice/theme/etc.), so remounting it loses nothing. */}
-      {termsOpen ? (
-        <div className="tab-page" key="terms">
-          <Terms onExit={closeTerms} />
-        </div>
-      ) : contactOpen ? (
-        <div className="tab-page" key="contact">
-          <Contact onExit={closeContact} />
-        </div>
-      ) : profileId !== null ? (
-        <div className="tab-page" key={`profile-${profileId}`}>
-          <Profile userId={profileId} onExit={closeProfile} />
-        </div>
-      ) : null}
-      {/* The practice view is in the key too, so entering or leaving a
-          practice mode slides like a tab switch does. The tab stays mounted
-          (hidden) under an open profile. */}
-      <div
-        className="tab-page"
-        key={tab === 'practice' ? `practice:${practice}` : tab}
-        style={
-          profileId !== null || termsOpen || contactOpen ? { display: 'none' } : undefined
-        }
-      >
-        {tab === 'practice' ? (
-          <Practice
-            view={practice}
-            onStart={setPractice}
-            onExit={toHome}
-            onOpenSettings={() => setTab('settings')}
-          />
+    <div
+      className="app"
+      data-theme={theme}
+      data-ranked={myRank ? '' : undefined}
+      data-chat-unread={chatUnread > 0 ? '' : undefined}
+      style={chatBadgeStyle}
+    >
+      <ChatProvider user={auth.user} onOpenChat={openChatTab}>
+        <ChatBadgeSync onChange={setChatUnread} />
+        <ThemeBackdrop
+          theme={theme}
+          rank={myRank && settings.rankBackdrop ? myRank.rank : null}
+        />
+        {/* `key={tab}` remounts this wrapper on every tab switch, which is
+            what makes the entrance animation below replay each time — without
+            it, React would just patch the existing DOM and no transition would
+            fire. Each tab's own component is prop-driven from state that lives
+            in App (practice/theme/etc.), so remounting it loses nothing. */}
+        {termsOpen ? (
+          <div className="tab-page" key="terms">
+            <Terms onExit={closeTerms} />
+          </div>
+        ) : contactOpen ? (
+          <div className="tab-page" key="contact">
+            <Contact onExit={closeContact} />
+          </div>
+        ) : profileId !== null ? (
+          <div className="tab-page" key={`profile-${profileId}`}>
+            <Profile userId={profileId} onExit={closeProfile} />
+          </div>
         ) : null}
+        {/* The practice view is in the key too, so entering or leaving a
+            practice mode slides like a tab switch does. The tab stays mounted
+            (hidden) under an open profile. */}
+        <div
+          className="tab-page"
+          key={tab === 'practice' ? `practice:${practice}` : tab}
+          style={
+            profileId !== null || termsOpen || contactOpen ? { display: 'none' } : undefined
+          }
+        >
+          {tab === 'practice' ? (
+            <Practice
+              view={practice}
+              onStart={setPractice}
+              onExit={toHome}
+              onOpenSettings={() => setTab('settings')}
+            />
+          ) : null}
 
-        {tab === 'learn' ? <Learn /> : null}
+          {tab === 'learn' ? <Learn /> : null}
 
-        {tab === 'rooms' ? (
-          <Screen title="Rooms">
-            <Rooms />
-          </Screen>
-        ) : null}
+          {tab === 'rooms' ? (
+            <Screen title="Rooms">
+              <Rooms />
+            </Screen>
+          ) : null}
 
-        {tab === 'tournaments' ? <Tournaments /> : null}
+          {tab === 'chat' ? <ChatScreen /> : null}
 
-        {tab === 'leaderboard' ? <Leaderboard /> : null}
+          {tab === 'tournaments' ? <Tournaments /> : null}
 
-        {tab === 'settings' ? (
-          <SettingsScreen onOpenAdmin={() => setShowAdmin(true)} />
-        ) : null}
-      </div>
+          {tab === 'leaderboard' ? <Leaderboard /> : null}
 
-      {showHelp ? <ShortcutsHelp onClose={() => setShowHelp(false)} isAdmin={isAdmin} /> : null}
+          {tab === 'settings' ? (
+            <SettingsScreen onOpenAdmin={() => setShowAdmin(true)} />
+          ) : null}
+        </div>
 
-      <TermsGate />
+        {showHelp ? <ShortcutsHelp onClose={() => setShowHelp(false)} isAdmin={isAdmin} /> : null}
 
-      <Tour
-        tab={tab}
-        onTab={(t) => {
-          closeProfile();
-          closeTerms();
-          closeContact();
-          setTab(t);
-        }}
-      />
+        <TermsGate />
 
-      <TabBar<TabId>
-        items={TABS}
-        active={tab}
-        onSelect={(t) => {
-          closeProfile();
-          closeTerms();
-          closeContact();
-          setTab(t);
-        }}
-      />
-      {myRank ? (
-        // Tapping your rank anywhere opens the leaderboard tab.
-        <button
-          type="button"
-          className="topbar-rank"
-          data-testid="topbar-rank"
-          aria-label={`${myRank.rank.label}, ${myRank.elo} ELO. Open the leaderboard`}
-          onClick={() => {
+        <Tour
+          tab={tab}
+          onTab={(t) => {
             closeProfile();
             closeTerms();
             closeContact();
-            setTab('leaderboard');
+            setTab(t);
           }}
+        />
+
+        <TabBar<TabId>
+          items={TABS}
+          active={tab}
+          onSelect={(t) => {
+            closeProfile();
+            closeTerms();
+            closeContact();
+            setTab(t);
+          }}
+        />
+        {myRank ? (
+          // Tapping your rank anywhere opens the leaderboard tab.
+          <button
+            type="button"
+            className="topbar-rank"
+            data-testid="topbar-rank"
+            aria-label={`${myRank.rank.label}, ${myRank.elo} ELO. Open the leaderboard`}
+            onClick={() => {
+              closeProfile();
+              closeTerms();
+              closeContact();
+              setTab('leaderboard');
+            }}
+          >
+            <RankBadge rating={myRank} variant="topbar" />
+          </button>
+        ) : null}
+        <div
+          className="pre-alpha-badge"
+          aria-label="This build is pre-alpha"
+          title="Early build. Expect missing features and bugs."
         >
-          <RankBadge rating={myRank} variant="topbar" />
-        </button>
-      ) : null}
-      <div
-        className="pre-alpha-badge"
-        aria-label="This build is pre-alpha"
-        title="Early build. Expect missing features and bugs."
-      >
-        pre-alpha
-      </div>
+          pre-alpha
+        </div>
+        <ChatBubble hidden={tab === 'chat'} />
+      </ChatProvider>
     </div>
   );
+}
+
+/** Reports the chat unread count (DMs + requests) up to App's tab badge. */
+function ChatBadgeSync({ onChange }: { onChange(n: number): void }) {
+  const chat = useChat();
+  const count = chat?.signedIn ? badgeCount(chat.state) : 0;
+  useEffect(() => {
+    onChange(count);
+  }, [count, onChange]);
+  return null;
 }
 
 function ShortcutsHelp({
@@ -289,7 +343,7 @@ function ShortcutsHelp({
             </Button>
           }
         >
-          <ShortcutRow keys={['1', '2', '3', '4', '5', '6']} label="Switch tabs (Practice, Learn, Rooms, Tourneys, Ranks, Settings)" />
+          <ShortcutRow keys={['1', '2', '3', '4', '5', '6', '7']} label="Switch tabs (Practice, Learn, Rooms, Chat, Tourneys, Ranks, Settings)" />
           <ShortcutRow keys={['T']} label="Tossups" />
           <ShortcutRow keys={['B']} label="Bonuses" />
           <ShortcutRow keys={['R']} label="Replay starred questions" />

@@ -49,6 +49,7 @@ import {
   useVoiceAnswer,
   useVoiceSettings,
 } from '../voice/useVoice';
+import { useLiveQuestionSignal } from '../chat/liveQuestion';
 
 export interface TossupProtestPayload {
   questionId: string;
@@ -158,6 +159,8 @@ export default function Tossup({ onExit, onProtest, source, title = 'Tossups' }:
   });
 
   const { reset, start, buzz, submit } = reader;
+  // The floating chat bubble steps aside while the question is live.
+  useLiveQuestionSignal(reader.phase === 'reading' || reader.phase === 'buzzed');
 
   const loadNext = useCallback(async () => {
     // Two advances can overlap: Enter reaches both the window handler and the
