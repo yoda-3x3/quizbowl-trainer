@@ -172,7 +172,7 @@ function req(method: string, path: string, body?: unknown, cookie?: string): Req
 
 async function signup(auth: MemoryAuthStore, username: string) {
   const res = (await handleAuth(
-    req('POST', '/api/auth/signup', { username, password: 'password1' }),
+    req('POST', '/api/auth/signup', { username, password: 'password1', acceptTerms: true, birthYear: 2000 }),
     auth,
     ctx(),
   )) as Response;

@@ -137,7 +137,7 @@ async function seed(now: number = NOW): Promise<Seeded> {
   const ratingStore = new MemoryRatingStore();
 
   const aRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx({ now }),
   );
@@ -145,7 +145,7 @@ async function seed(now: number = NOW): Promise<Seeded> {
   const alice = await authStore.findUserByUsername('alice');
 
   const bRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx({ now }),
   );

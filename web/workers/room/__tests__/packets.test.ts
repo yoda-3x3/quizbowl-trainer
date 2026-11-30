@@ -142,17 +142,17 @@ async function seed(): Promise<{
   const authStore = new MemoryAuthStore();
   const packets = new MemoryPacketStore();
   const a = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx(),
   );
   const b = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'bob', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx(),
   );
   const c = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'carol', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'carol', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx(),
   );

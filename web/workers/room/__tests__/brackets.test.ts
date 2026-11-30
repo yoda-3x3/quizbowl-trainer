@@ -243,7 +243,7 @@ async function seedOpenTournament(n: number, now = NOW): Promise<World & { tourn
   const ratingStore = new MemoryRatingStore();
 
   const hostRes = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'host', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'host', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     authStore,
     ctx({ now }),
   );
@@ -254,7 +254,7 @@ async function seedOpenTournament(n: number, now = NOW): Promise<World & { tourn
   const playerCookies: string[] = [];
   for (let i = 0; i < n; i++) {
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: `player${i}`, password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: `player${i}`, password: 'password1', acceptTerms: true, birthYear: 2000 }),
       authStore,
       ctx({ now }),
     );
