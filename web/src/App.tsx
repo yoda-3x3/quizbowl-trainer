@@ -40,6 +40,8 @@ import { useMyRank } from './myRank';
 import Profile from './screens/Profile';
 import Leaderboard from './screens/Leaderboard';
 import { closeProfile, useProfileRoute, useStatsSync } from './profile';
+import Contact from './screens/Contact';
+import { closeContact, useContactRoute } from './contact';
 
 type TabId = 'practice' | 'learn' | 'rooms' | 'tournaments' | 'leaderboard' | 'settings';
 type PracticeView = 'home' | PracticeMode;
@@ -65,6 +67,8 @@ export default function App() {
   // A profile (#/u/<id>) overlays whichever tab is open; the tab stays
   // mounted underneath so a live room survives a look at someone's profile.
   const profileId = useProfileRoute();
+  // #/contact overlays the same way.
+  const contactOpen = useContactRoute();
   useStatsSync(auth.user?.id);
 
   // Every screen change slides the new page in: forward from a later tab or
@@ -140,6 +144,11 @@ export default function App() {
           it, React would just patch the existing DOM and no transition would
           fire. Each tab's own component is prop-driven from state that lives
           in App (practice/theme/etc.), so remounting it loses nothing. */}
+      {contactOpen ? (
+        <div className="tab-page" key="contact">
+          <Contact onExit={closeContact} />
+        </div>
+      ) : null}
       {profileId !== null ? (
         <div className="tab-page" key={`profile-${profileId}`}>
           <Profile userId={profileId} onExit={closeProfile} />
@@ -151,7 +160,7 @@ export default function App() {
       <div
         className="tab-page"
         key={tab === 'practice' ? `practice:${practice}` : tab}
-        style={profileId !== null ? { display: 'none' } : undefined}
+        style={profileId !== null || contactOpen ? { display: 'none' } : undefined}
       >
         {tab === 'practice' ? (
           <Practice
@@ -186,6 +195,7 @@ export default function App() {
         active={tab}
         onSelect={(t) => {
           closeProfile();
+          closeContact();
           setTab(t);
         }}
       />
@@ -198,6 +208,7 @@ export default function App() {
           aria-label={`${myRank.rank.label}, ${myRank.elo} ELO. Open the leaderboard`}
           onClick={() => {
             closeProfile();
+            closeContact();
             setTab('leaderboard');
           }}
         >
