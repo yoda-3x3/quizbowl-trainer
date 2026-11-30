@@ -44,6 +44,7 @@ import { openProfile } from '../profile';
 import SignIn from './SignIn';
 import SignUp from './SignUp';
 import VoiceToggles from '../voice/VoiceToggles';
+import ChatSettings from '../chat/ChatSettings';
 
 type AuthView = 'none' | 'signin' | 'signup';
 
@@ -151,6 +152,9 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
             )}
           </Sheet>
         )}
+
+        {/* Signed-in only; renders nothing otherwise. */}
+        <ChatSettings />
 
         <Sheet title="Reading">
           <SliderField

@@ -16,6 +16,7 @@ import RankBadge from '../RankBadge';
 import type { Side } from '../../workers/room/protocol';
 import { PlayerName, TagChips } from '../TagChips';
 import { useTags } from '../profile';
+import RoomChatPanel from '../chat/RoomChatPanel';
 import './Rooms.css';
 import './Tournaments.css';
 
@@ -224,6 +225,8 @@ export default function H2HMatchRoom({
           </div>
         </>
       )}
+
+      <RoomChatPanel room={room} />
 
       {room.error ? <p className="banner banner--warn">{room.error}</p> : null}
     </div>

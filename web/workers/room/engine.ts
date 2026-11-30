@@ -26,6 +26,7 @@ import { revealedAt } from '../../src/engine/pacing';
 import { scoreTossup } from '../../src/engine/scoring';
 import type { Directive } from '../../src/types';
 import { answerDelay, botAnswer, planBuzz, type BotLevel, type BotPlan } from './bots';
+import { chatSnapshot, refreshHost, type BotChatState, type RoomChatSettings } from './roomChat';
 
 export interface PlayerRecord {
   id: string;
@@ -85,6 +86,10 @@ export interface RoomState {
   botPlans?: Record<string, BotPlan>;
   /** When the bot holding the buzz will say its answer. */
   botAnswerAt?: number | null;
+  /** Room chat lock + host (see roomChat.ts). Optional for rooms saved before chat. */
+  chat?: RoomChatSettings;
+  /** Bot chatter bookkeeping (see roomChat.ts). */
+  botChat?: BotChatState;
 }
 
 export function createRoom(code: string): RoomState {
@@ -212,6 +217,7 @@ export function snapshot(s: RoomState, now: number): RoomSnapshot {
     answerDeadline: s.answerDeadline,
     reveal: s.reveal,
     match: matchSnapshotOf(s),
+    chat: chatSnapshot(s),
   };
 }
 
@@ -251,6 +257,7 @@ export function join(
       ...(userId ? { userId } : {}),
     };
   }
+  refreshHost(s);
   return { messages: [{ t: 'state', snapshot: snapshot(s, now) }] };
 }
 
@@ -258,6 +265,7 @@ export function leave(s: RoomState, playerId: string, now: number): Outcome {
   const p = s.players[playerId];
   if (!p || p.bot) return NOTHING;
   p.connected = false;
+  refreshHost(s);
 
   // A disconnect while holding the buzz must not freeze the room forever.
   if (s.buzzer === playerId && s.phase === 'buzzed') {
@@ -595,6 +603,7 @@ export function addBot(
   const out = join(s, playerId, name, now, side, userId);
   const p = s.players[playerId];
   if (p) p.bot = level;
+  refreshHost(s);
   return out;
 }
 

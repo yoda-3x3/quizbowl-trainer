@@ -18,9 +18,18 @@ crons = ["*/10 * * * *"]
 name = "ROOM"
 class_name = "Room"
 
+# Chat hub (chatHub.ts): one global instance holding every chat websocket.
+[[durable_objects.bindings]]
+name = "CHAT_HUB"
+class_name = "ChatHub"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChatHub"]
 
 # D1 database for username/password accounts. Local dev creates the database
 # the first time `wrangler dev` runs with the --local flag; migrations under
@@ -65,9 +74,15 @@ binding = "AI"
 [[env.qa.durable_objects.bindings]]
 name = "ROOM"
 class_name = "Room"
+[[env.qa.durable_objects.bindings]]
+name = "CHAT_HUB"
+class_name = "ChatHub"
 [[env.qa.migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+[[env.qa.migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChatHub"]
 [[env.qa.d1_databases]]
 binding = "DB"
 database_name = "qb-trainer-auth"
@@ -84,9 +99,15 @@ binding = "AI"
 [[env.prev.durable_objects.bindings]]
 name = "ROOM"
 class_name = "Room"
+[[env.prev.durable_objects.bindings]]
+name = "CHAT_HUB"
+class_name = "ChatHub"
 [[env.prev.migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+[[env.prev.migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChatHub"]
 [[env.prev.d1_databases]]
 binding = "DB"
 database_name = "qb-trainer-auth"
@@ -103,9 +124,15 @@ binding = "AI"
 [[env.dev.durable_objects.bindings]]
 name = "ROOM"
 class_name = "Room"
+[[env.dev.durable_objects.bindings]]
+name = "CHAT_HUB"
+class_name = "ChatHub"
 [[env.dev.migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+[[env.dev.migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChatHub"]
 [[env.dev.d1_databases]]
 binding = "DB"
 database_name = "qb-trainer-auth"

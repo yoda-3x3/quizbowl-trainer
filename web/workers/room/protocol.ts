@@ -6,6 +6,7 @@
  */
 
 import type { Tossup } from '../../src/types';
+import type { ChatMessageView, ChatRejectReason } from './chatTypes';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -103,6 +104,13 @@ export interface RoomSnapshot {
   } | null;
   /** Null for an ordinary ad-hoc room; set for a bracket H2H match room. */
   match: MatchSnapshot | null;
+  /**
+   * Room chat state. `locked` = sending is closed right now (a question is
+   * being read or a buzz is open, and lockDuringQuestions is on). Match rooms
+   * (Quick Play / bracket) always have lockDuringQuestions = true. In a casual
+   * room the host (first signed-in joiner) may toggle it; default true.
+   */
+  chat?: { locked: boolean; lockDuringQuestions: boolean; hostPlayerId: string | null };
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +123,11 @@ export type ClientMessage =
   | { t: 'buzz' }
   | { t: 'answer'; given: string }
   | { t: 'next' }
-  | { t: 'ping'; sent: number };
+  | { t: 'ping'; sent: number }
+  /** Room chat. Sender identity comes from the session, never the client. */
+  | { t: 'chat'; body: string }
+  /** Host only, casual rooms only. */
+  | { t: 'chatLock'; lockDuringQuestions: boolean };
 
 // ---------------------------------------------------------------------------
 // Server to client
@@ -145,7 +157,13 @@ export type ServerMessage =
     }
   | { t: 'pong'; sent: number; serverNow: number }
   | { t: 'closed'; reason: string }
-  | { t: 'error'; message: string };
+  | { t: 'error'; message: string }
+  /** Recent room chat (last hour, max 50), sent right after `welcome`. */
+  | { t: 'chatHistory'; messages: ChatMessageView[] }
+  | { t: 'chat'; message: ChatMessageView }
+  | { t: 'chatDeleted'; messageId: number }
+  /** Only to the sender whose `chat` was refused. */
+  | { t: 'chatRejected'; reason: ChatRejectReason; until?: number; retryAfterMs?: number };
 
 /** Serialize a question for the wire, dropping anything that spoils it. */
 export function toRoomQuestion(

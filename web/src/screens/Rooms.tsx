@@ -28,6 +28,7 @@ import { useRoom } from '../room/useRoom';
 import { CODE_ALPHABET, CODE_LENGTH } from '../../workers/room/protocol';
 import { PlayerName, TagChips } from '../TagChips';
 import { useTags } from '../profile';
+import RoomChatPanel from '../chat/RoomChatPanel';
 import './Rooms.css';
 
 const CODE_LEN = CODE_LENGTH;
@@ -467,6 +468,8 @@ function InRoom({
           Clear
         </Button>
       </div>
+
+      <RoomChatPanel room={room} />
 
       {room.error ? <p className="banner banner--warn">{room.error}</p> : null}
     </div>
