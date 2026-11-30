@@ -13,6 +13,35 @@ export const PROTOCOL_VERSION = 1;
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const CODE_LENGTH = 4;
 
+/**
+ * A room can also be named by people rather than generated: any run of
+ * letters, digits, `-` and `_` up to ROOM_NAME_MAX, case-insensitive (stored
+ * upper-case). Joining a name nobody is using yet simply opens that room.
+ */
+export const ROOM_NAME_MAX = 32;
+const ROOM_CODE_RE = /^[A-Z0-9_-]{1,32}$/;
+
+/**
+ * What a typed room code/name becomes: upper-cased, spaces to `-`, anything
+ * else outside [A-Z0-9_-] dropped, runs of `-` collapsed, capped at
+ * ROOM_NAME_MAX. Leading/trailing `-` are kept while typing; `finalRoomCode`
+ * trims them.
+ */
+export function normalizeRoomCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Z0-9_-]/g, '')
+    .replace(/-{2,}/g, '-')
+    .slice(0, ROOM_NAME_MAX);
+}
+
+/** The code to actually join, or null if nothing usable was typed. */
+export function finalRoomCode(raw: string): string | null {
+  const code = normalizeRoomCode(raw).replace(/^-+|-+$/g, '');
+  return ROOM_CODE_RE.test(code) ? code : null;
+}
+
 export const ANSWER_WINDOW_MS = 5000;
 export const TICK_MS = 250;
 /** A room with no connections for this long is torn down. */

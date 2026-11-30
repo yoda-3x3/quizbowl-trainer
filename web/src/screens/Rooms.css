@@ -85,61 +85,35 @@
   opacity: 0.6;
 }
 
-/* Four-cell room-code entry. The underlying input is invisible; what the
-   player sees is four large squares that pick up the typed character via
-   an overlay. Monospace so each cell holds the same width. */
+/* Room code / name entry: one wide monospace field, so a generated code
+   (8N57) and a chosen name (FRIDAY-NIGHT) read the same way. */
 .code-entry {
-  position: relative;
   display: block;
-}
-
-.code-entry__cells {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  pointer-events: none;
-}
-
-.code-entry__cell {
-  aspect-ratio: 1 / 1.1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 10px;
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: clamp(28px, 7vw, 40px);
+  font-size: clamp(20px, 5vw, 28px);
   font-weight: 600;
+  letter-spacing: 0.08em;
   color: var(--ink);
-  letter-spacing: 0;
   transition:
     border-color var(--dur-fast) var(--ease-standard),
-    background var(--dur-fast) var(--ease-standard),
-    transform var(--dur-fast) var(--ease-standard);
+    box-shadow var(--dur-fast) var(--ease-standard);
 }
 
-.code-entry__cell--filled {
-  background: var(--panel);
-  border-color: var(--accent);
+.code-entry::placeholder {
+  color: var(--muted, var(--ink));
+  opacity: 0.4;
 }
 
-.code-entry__cell--caret {
+.code-entry:focus {
+  outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-.code-entry__input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-  height: 100%;
-  font-size: 40px;
-  letter-spacing: 1em;
-  cursor: text;
-  border: 0;
-  background: transparent;
 }
 
 /* -------- In-room: live play ----------------------------------------- */

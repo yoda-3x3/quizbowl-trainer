@@ -2,14 +2,14 @@
  * Multiplayer rooms screen. OWNED FILE.
  *
  * Two surfaces share this file:
- *   - a lobby landing with a hero "Create a room" tile and a focused
- *     four-cell code entry for joining;
+ *   - a lobby landing with a hero "Create a room" tile and a code-or-name
+ *     entry for joining (a generated code, or any name people agree on);
  *   - the live room with player chips, the question stage (letter-by-letter
  *     reveal interpolated between server snapshots), the judged banner, a
  *     BUZZ button and the answer input.
  *
  * All visual primitives come from the design system (Sheet / Button / Field);
- * the bespoke parts (four-cell code input, player chips, stage, judged
+ * the bespoke parts (code/name input, player chips, stage, judged
  * banner) live in Rooms.css so they stay theme-aware through CSS variables
  * rather than inline styles.
  */
@@ -25,20 +25,17 @@ import {
 import { Button, Field, Sheet, TextInput } from '../ui';
 import { createRoom } from '../room/client';
 import { useRoom } from '../room/useRoom';
-import { CODE_ALPHABET, CODE_LENGTH } from '../../workers/room/protocol';
+import { ROOM_NAME_MAX, finalRoomCode, normalizeRoomCode } from '../../workers/room/protocol';
 import { PlayerName, TagChips } from '../TagChips';
 import { useTags } from '../profile';
 import './Rooms.css';
 
-const CODE_LEN = CODE_LENGTH;
-// Matches protocol.ts's makeRoomCode() alphabet exactly. A plain [^A-Z] filter
-// here previously stripped every digit the generator can produce (2-9),
-// which made most generated codes literally unjoinable through this input.
-const CODE_CHARS = new RegExp(`[^${CODE_ALPHABET}]`, 'g');
-
-/** Exported for a direct unit test; see __tests__/roomsCodeEntry.test.ts. */
+/**
+ * Exported for a direct unit test; see __tests__/roomsCodeEntry.test.ts.
+ * Accepts a generated code (e.g. 8N57) or any room name (see protocol.ts).
+ */
 export function sanitizeCodeInput(raw: string): string {
-  return raw.toUpperCase().replace(CODE_CHARS, '').slice(0, CODE_LEN);
+  return normalizeRoomCode(raw);
 }
 
 /**
@@ -73,7 +70,8 @@ export default function Rooms({ baseUrl = '' }: { baseUrl?: string }) {
     );
   }
 
-  const canJoin = codeInput.length === CODE_LEN && name.trim() !== '';
+  const joinCode = finalRoomCode(codeInput);
+  const canJoin = joinCode !== null && name.trim() !== '';
   const canCreate = !creating && name.trim() !== '';
 
   const create = async () => {
@@ -142,24 +140,28 @@ export default function Rooms({ baseUrl = '' }: { baseUrl?: string }) {
 
       <div className="rooms__or">or</div>
 
-      <Sheet title="Join with a code">
+      <Sheet title="Join with a code or name">
         <p className="tiny muted">
-          Four characters. Not case-sensitive.
+          A code like 8N57, or any name your group agrees on, like friday-night (up to{' '}
+          {ROOM_NAME_MAX} letters, numbers, - or _). Not case-sensitive. A name nobody is using
+          yet opens a new room.
         </p>
         <CodeEntry
           value={codeInput}
           onChange={(v) => setCodeInput(v)}
-          onComplete={(v) => {
-            if (name.trim() !== '') setJoined(v);
+          onSubmit={() => {
+            if (canJoin && joinCode) setJoined(joinCode);
           }}
         />
         <Button
           variant="primary"
           block
           disabled={!canJoin}
-          onClick={() => setJoined(codeInput)}
+          onClick={() => {
+            if (joinCode) setJoined(joinCode);
+          }}
         >
-          Join {codeInput ? codeInput : ''}
+          Join {joinCode ?? ''}
         </Button>
       </Sheet>
     </div>
@@ -167,68 +169,40 @@ export default function Rooms({ baseUrl = '' }: { baseUrl?: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// Four-cell code entry
+// Code / name entry
 // ---------------------------------------------------------------------------
 
 /**
- * A single invisible <input maxLength=4> overlays four cells. The cells show
- * the typed letters; the input receives focus and handles paste / backspace
- * naturally. One IME-visible control keeps mobile autocorrect out of the way.
+ * One large monospace field: a generated code or a room name of any length
+ * up to ROOM_NAME_MAX. Typing is normalised as you go (upper-case, spaces
+ * become -), and Enter joins.
  */
 function CodeEntry({
   value,
   onChange,
-  onComplete,
+  onSubmit,
 }: {
   value: string;
   onChange(v: string): void;
-  onComplete(v: string): void;
+  onSubmit(): void;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
-
-  const handle = (e: ChangeEvent<HTMLInputElement>) => {
-    const next = sanitizeCodeInput(e.target.value);
-    onChange(next);
-    if (next.length === CODE_LEN) onComplete(next);
-  };
-
-  const cells = [];
-  for (let i = 0; i < CODE_LEN; i++) {
-    const ch = value[i] ?? '';
-    const isCaret = i === value.length && document.activeElement === ref.current;
-    cells.push(
-      <span
-        key={i}
-        className={[
-          'code-entry__cell',
-          ch ? 'code-entry__cell--filled' : '',
-          isCaret ? 'code-entry__cell--caret' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-      >
-        {ch}
-      </span>,
-    );
-  }
-
   return (
-    <label className="code-entry">
-      <input
-        ref={ref}
-        className="code-entry__input"
-        value={value}
-        onChange={handle}
-        autoComplete="off"
-        autoCorrect="off"
-        autoCapitalize="characters"
-        spellCheck={false}
-        inputMode="text"
-        maxLength={CODE_LEN}
-        aria-label="room code"
-      />
-      <span className="code-entry__cells">{cells}</span>
-    </label>
+    <input
+      className="code-entry"
+      value={value}
+      onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(sanitizeCodeInput(e.target.value))}
+      onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Enter') onSubmit();
+      }}
+      placeholder="8N57 or FRIDAY-NIGHT"
+      autoComplete="off"
+      autoCorrect="off"
+      autoCapitalize="characters"
+      spellCheck={false}
+      inputMode="text"
+      maxLength={ROOM_NAME_MAX}
+      aria-label="room code or name"
+    />
   );
 }
 

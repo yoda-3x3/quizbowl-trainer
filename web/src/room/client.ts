@@ -106,7 +106,7 @@ export class RoomClient {
     // and its reported match result never matched what that environment's
     // HTTP API saw. Always using the proxy keeps WS and HTTP on one path.
     const url = new URL(
-      `${this.baseUrl}/api/room/${this.code}/ws`,
+      `${this.baseUrl}/api/room/${encodeURIComponent(this.code)}/ws`,
       window.location.href,
     );
     url.protocol = url.protocol.replace('http', 'ws');

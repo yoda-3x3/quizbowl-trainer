@@ -323,7 +323,8 @@ export default {
       return json({ code });
     }
 
-    const match = /^\/api\/room\/([A-Za-z0-9]{4})\/(ws|state)$/.exec(
+    // Generated 4-character codes and people-chosen names alike (protocol.ts).
+    const match = /^\/api\/room\/([A-Za-z0-9_-]{1,32})\/(ws|state)$/.exec(
       url.pathname,
     );
     if (match) {
