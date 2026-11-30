@@ -44,6 +44,7 @@ import Terms, { closeTerms, useTermsRoute } from './screens/Terms';
 import TermsGate from './TermsGate';
 import Contact from './screens/Contact';
 import { closeContact, useContactRoute } from './contact';
+import Tour from './tour/Tour';
 
 type TabId = 'practice' | 'learn' | 'rooms' | 'tournaments' | 'leaderboard' | 'settings';
 type PracticeView = 'home' | PracticeMode;
@@ -207,6 +208,16 @@ export default function App() {
       {showHelp ? <ShortcutsHelp onClose={() => setShowHelp(false)} isAdmin={isAdmin} /> : null}
 
       <TermsGate />
+
+      <Tour
+        tab={tab}
+        onTab={(t) => {
+          closeProfile();
+          closeTerms();
+          closeContact();
+          setTab(t);
+        }}
+      />
 
       <TabBar<TabId>
         items={TABS}
