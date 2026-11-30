@@ -48,6 +48,9 @@
  *   POST /api/stats/attempts              -> upload AttemptEvents for per-category stats (signed-in only)
  *   GET  /api/tags?ids=1,2,3               -> earned category tags for those users (public)
  *   GET  /api/profile/:userId              -> public profile: nickname, rank, tags, category stats, recent activity
+ *   GET  /api/chat/ws                      -> websocket to the ChatHub DO (signed-in only)
+ *   *    /api/chat/*                       -> lobby, DMs, friends, blocks, reports (chatApi.ts)
+ *   *    /api/admin/chat/*                 -> chat moderation (chatAdmin.ts, admin-only)
  *
  * A room code maps to a Durable Object by name, so every client using the same
  * code reaches the same instance no matter which edge location they hit.
@@ -68,8 +71,14 @@ import { USER_ID_HEADER } from './room';
 import { requireUser } from './auth';
 import { d1BotStore, ensureBotCeiling } from './botStore';
 import { simulateBotMatches } from './botActivity';
+import { handleChat, type ChatDeps, type RoomChatDeleter } from './chatApi';
+import { handleChatAdmin } from './chatAdmin';
+import { ChatHub, HUB_USER_HEADER } from './chatHub';
+import { d1ChatStore } from './chatStore';
+import type { HubPublish, HubPublisher } from './chatTypes';
+import { maybePostLobbyBotLine } from './botLobby';
 
-export { Room };
+export { Room, ChatHub };
 
 /** The full Worker env: the Durable Object plus the D1 database. */
 export interface Env extends RoomEnv {
@@ -79,6 +88,83 @@ export interface Env extends RoomEnv {
   INTERNAL_SECRET?: string;
   /** Workers AI, for neural read-aloud (/api/tts). */
   AI?: TtsAi;
+  /** The ChatHub Durable Object (single instance, idFromName('global')). */
+  CHAT_HUB: DurableObjectNamespace;
+}
+
+function chatHubStub(env: Env): DurableObjectStub {
+  return env.CHAT_HUB.get(env.CHAT_HUB.idFromName('global'));
+}
+
+/** Bridges chat code to the ChatHub DO's internal endpoints. */
+function hubFor(env: Env): HubPublisher {
+  const headers = {
+    'x-internal-secret': env.INTERNAL_SECRET ?? '',
+    'content-type': 'application/json',
+  };
+  return {
+    async publish(p: HubPublish): Promise<void> {
+      try {
+        await chatHubStub(env).fetch('https://do/__internal/publish', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(p),
+        });
+      } catch (err) {
+        console.error('chat hub publish failed', err);
+      }
+    },
+    async online(ids: number[]): Promise<number[]> {
+      if (ids.length === 0) return [];
+      try {
+        const res = await chatHubStub(env).fetch('https://do/__internal/online', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ ids }),
+        });
+        if (!res.ok) return [];
+        const body = (await res.json()) as { online?: unknown };
+        return Array.isArray(body.online)
+          ? body.online.filter((n): n is number => typeof n === 'number')
+          : [];
+      } catch (err) {
+        console.error('chat hub online failed', err);
+        return [];
+      }
+    },
+  };
+}
+
+/** Distinct signed-in humans with a hub socket open (0 when unreachable). */
+async function hubConnectedUsers(env: Env): Promise<number> {
+  try {
+    const res = await chatHubStub(env).fetch('https://do/__internal/stats', {
+      headers: { 'x-internal-secret': env.INTERNAL_SECRET ?? '' },
+    });
+    if (!res.ok) return 0;
+    const body = (await res.json()) as { connectedUsers?: unknown };
+    return typeof body.connectedUsers === 'number' ? body.connectedUsers : 0;
+  } catch (err) {
+    console.error('chat hub stats failed', err);
+    return 0;
+  }
+}
+
+/** Reaches the Room DO's chat-delete endpoint for room:<CODE> messages. */
+function roomChatDeleterFor(env: Env): RoomChatDeleter {
+  return {
+    async deleteMessage(code: string, messageId: number): Promise<void> {
+      const stub = env.ROOM.get(env.ROOM.idFromName(code));
+      await stub.fetch('https://do/__internal/chat-delete', {
+        method: 'POST',
+        headers: {
+          'x-internal-secret': env.INTERNAL_SECRET ?? '',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ messageId }),
+      });
+    },
+  };
 }
 
 /**
@@ -161,6 +247,16 @@ function contextFrom(request: Request): RequestContext {
   return { ip: ip.toLowerCase(), colo, now: Date.now() };
 }
 
+function chatDepsFor(request: Request, env: Env): ChatDeps {
+  return {
+    auth: d1Store(env.DB),
+    store: d1ChatStore(env.DB),
+    hub: hubFor(env),
+    rooms: roomChatDeleterFor(env),
+    ctx: contextFrom(request),
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -177,6 +273,33 @@ export default {
     // Auth endpoints. Same-origin because Pages proxies /api to this Worker.
     if (url.pathname.startsWith('/api/auth/')) {
       const response = await handleAuth(request, d1Store(env.DB), contextFrom(request));
+      if (response) return response;
+    }
+
+    // Chat websocket: resolve the session here and tell the hub who this is.
+    // Any client-sent copy of the user header is dropped first.
+    if (url.pathname === '/api/chat/ws') {
+      if (request.headers.get('Upgrade') !== 'websocket') {
+        return json({ error: 'expected websocket' }, 426);
+      }
+      const me = await requireUser(request, d1Store(env.DB), Date.now()).catch(() => null);
+      if (!me) return json({ error: 'not signed in' }, 401);
+      const fwd = new Request(request.url, request);
+      fwd.headers.delete(HUB_USER_HEADER);
+      fwd.headers.set(HUB_USER_HEADER, String(me.id));
+      return chatHubStub(env).fetch(fwd);
+    }
+
+    // Chat REST endpoints.
+    if (url.pathname.startsWith('/api/chat/')) {
+      const response = await handleChat(request, chatDepsFor(request, env));
+      if (response) return response;
+    }
+
+    // Chat moderation. Claimed ahead of the generic handleAdmin dispatch,
+    // which answers every /api/admin/* path itself.
+    if (url.pathname.startsWith('/api/admin/chat/')) {
+      const response = await handleChatAdmin(request, chatDepsFor(request, env));
       if (response) return response;
     }
 
@@ -351,7 +474,8 @@ export default {
 
   /**
    * Cron (wrangler.toml [triggers]): bots play a few simulated rated
-   * matches so the leaderboard keeps moving between real games.
+   * matches so the leaderboard keeps moving between real games; chat
+   * retention runs; and a bot may post a lobby line while people are on.
    */
   async scheduled(_event: unknown, env: Env): Promise<void> {
     const now = Date.now();
@@ -365,5 +489,23 @@ export default {
       }
     }
     await ensureBotCeiling(env.DB);
+
+    const chat = d1ChatStore(env.DB);
+    try {
+      await chat.pruneRetention(now);
+    } catch (err) {
+      console.error('chat retention failed', err);
+    }
+    try {
+      await maybePostLobbyBotLine({
+        store: chat,
+        hub: hubFor(env),
+        now,
+        random: Math.random,
+        humansOnline: await hubConnectedUsers(env),
+      });
+    } catch (err) {
+      console.error('lobby bot line failed', err);
+    }
   },
 };
