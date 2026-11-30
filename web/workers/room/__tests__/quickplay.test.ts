@@ -17,6 +17,10 @@ import {
 import { parseSessionCookie } from '../session';
 import { type RatingRow, type RatingStore } from '../ratings';
 import {
+  DEFAULT_BAND,
+  overlapBand,
+  parseBand,
+  type DifficultyBand,
   BOT_BACKFILL_MS,
   backfillWithBot,
   createPrivateMatch,
@@ -89,17 +93,22 @@ class MemoryRatingStore implements RatingStore {
 class MemoryQuickPlayStore implements QuickPlayStore {
   private nextId = 1;
   public queue = new Map<number, number>();
+  public bands = new Map<number, DifficultyBand>();
   public matches: QuickPlayMatchRow[] = [];
 
-  async peekQueue(excludingUserId: number) {
+  private bandOf(userId: number): DifficultyBand {
+    return this.bands.get(userId) ?? DEFAULT_BAND;
+  }
+  async peekQueue(excludingUserId: number, band: DifficultyBand) {
     const entries = [...this.queue.entries()]
-      .filter(([uid]) => uid !== excludingUserId)
+      .filter(([uid]) => uid !== excludingUserId && overlapBand(this.bandOf(uid), band) !== null)
       .sort((a, b) => a[1] - b[1]);
     const first = entries[0];
-    return first ? { userId: first[0], joinedAt: first[1] } : null;
+    return first ? { userId: first[0], joinedAt: first[1], ...this.bandOf(first[0]) } : null;
   }
-  async enqueue(userId: number, joinedAt: number): Promise<void> {
+  async enqueue(userId: number, joinedAt: number, band: DifficultyBand): Promise<void> {
     this.queue.set(userId, joinedAt);
+    this.bands.set(userId, band);
   }
   async dequeue(userId: number): Promise<void> {
     this.queue.delete(userId);
@@ -107,8 +116,9 @@ class MemoryQuickPlayStore implements QuickPlayStore {
   async isQueued(userId: number): Promise<boolean> {
     return this.queue.has(userId);
   }
-  async queuedAt(userId: number): Promise<number | null> {
-    return this.queue.get(userId) ?? null;
+  async queueEntry(userId: number) {
+    const joinedAt = this.queue.get(userId);
+    return joinedAt === undefined ? null : { joinedAt, ...this.bandOf(userId) };
   }
   async createMatch(r: NewQuickPlayMatch): Promise<number> {
     const id = this.nextId++;
@@ -296,6 +306,7 @@ describe('openMatchRoom', () => {
       entrantAKey: 'u:1',
       entrantBKey: 'u:2',
       regulationTossups: 20,
+      difficulties: [3, 4, 5],
     });
 
     const refetched = await store.getMatch(joined.match.id);
@@ -644,5 +655,46 @@ describe('bot backfill', () => {
     expect(body.queued).toBe(false);
     expect(body.match?.side).toBe('a');
     expect(body.match?.room_code).toMatch(/^[A-Z0-9]{4}$/);
+  });
+});
+
+describe('queue difficulty', () => {
+  it('parses and orders a band from a request body', () => {
+    expect(parseBand(7, 2)).toEqual({ minDifficulty: 2, maxDifficulty: 7 });
+    expect(parseBand(undefined, undefined)).toEqual(DEFAULT_BAND);
+    expect(parseBand(-4, 99)).toEqual({ minDifficulty: 0, maxDifficulty: 10 });
+  });
+
+  it('only pairs players whose bands overlap, and plays the overlap', async () => {
+    const store = new MemoryQuickPlayStore();
+    await joinQueue(store, 1, NOW, { minDifficulty: 1, maxDifficulty: 2 });
+    const noMatch = await joinQueue(store, 2, NOW + 1, { minDifficulty: 6, maxDifficulty: 8 });
+    expect(noMatch.status).toBe('queued');
+    const match = await joinQueue(store, 3, NOW + 2, { minDifficulty: 2, maxDifficulty: 4 });
+    expect(match.status).toBe('matched');
+    if (match.status !== 'matched') return;
+    expect(match.match.entrantAUserId).toBe(1);
+    expect(match.match.minDifficulty).toBe(2);
+    expect(match.match.maxDifficulty).toBe(2);
+    expect(await store.isQueued(2)).toBe(true);
+  });
+
+  it('tells the room which difficulties to draw from', async () => {
+    const store = new MemoryQuickPlayStore();
+    await joinQueue(store, 1, NOW, { minDifficulty: 6, maxDifficulty: 8 });
+    const res = await joinQueue(store, 2, NOW, { minDifficulty: 7, maxDifficulty: 9 });
+    const calls: Array<Record<string, unknown>> = [];
+    await openMatchRoom(
+      store,
+      { async attach(_c, info) { calls.push(info as Record<string, unknown>); } },
+      (res as { match: QuickPlayMatchRow }).match,
+    );
+    expect(calls[0]?.difficulties).toEqual([7, 8]);
+  });
+
+  it("a private game plays the host's band", async () => {
+    const store = new MemoryQuickPlayStore();
+    const m = await createPrivateMatch(store, 1, NOW, { minDifficulty: 0, maxDifficulty: 1 });
+    expect([m.minDifficulty, m.maxDifficulty]).toEqual([0, 1]);
   });
 });

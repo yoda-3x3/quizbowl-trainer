@@ -13,6 +13,15 @@ export interface QuickPlayMatchPublic {
   regulation_tossups: number;
   room_code: string | null;
   side: 'a' | 'b' | null;
+  /** The QB Reader difficulty band this match's questions come from. */
+  min_difficulty?: number;
+  max_difficulty?: number;
+}
+
+/** A Quick Play queue difficulty band (QB Reader 0-10, inclusive). */
+export interface QueueBand {
+  min: number;
+  max: number;
 }
 
 async function parseError(res: Response): Promise<string> {
@@ -25,12 +34,12 @@ async function parseError(res: Response): Promise<string> {
   return `request failed (${res.status})`;
 }
 
-async function postJson<T>(path: string): Promise<T> {
+async function postJson<T>(path: string, body: unknown = {}): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({}),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return (await res.json()) as T;
@@ -46,9 +55,16 @@ export type JoinQueueResult =
   | { status: 'queued' }
   | { status: 'matched'; match: QuickPlayMatchPublic };
 
-/** Joins the public matchmaking queue; pairs immediately if someone's waiting. */
-export function joinQueue(): Promise<JoinQueueResult> {
-  return postJson('/api/quickplay/queue');
+/**
+ * Joins the public matchmaking queue at a question difficulty band; pairs
+ * immediately if someone whose band overlaps is waiting.
+ */
+export function joinQueue(band?: QueueBand): Promise<JoinQueueResult> {
+  return postJson('/api/quickplay/queue', bandBody(band));
+}
+
+function bandBody(band?: QueueBand): Record<string, number> {
+  return band ? { min_difficulty: band.min, max_difficulty: band.max } : {};
 }
 
 export function leaveQueue(): Promise<{ ok: true }> {
@@ -70,8 +86,8 @@ export interface CreatePrivateResult {
 }
 
 /** Creates a private (unrated) game and returns its invite code. */
-export function createPrivateGame(): Promise<CreatePrivateResult> {
-  return postJson('/api/quickplay/private');
+export function createPrivateGame(band?: QueueBand): Promise<CreatePrivateResult> {
+  return postJson('/api/quickplay/private', bandBody(band));
 }
 
 /** Redeems a private game's invite code, opening the match room. */

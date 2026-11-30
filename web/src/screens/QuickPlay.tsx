@@ -25,6 +25,8 @@ import {
 import H2HMatchRoom from './H2HMatchRoom';
 import RankBadge from '../RankBadge';
 import { useMyRank } from '../myRank';
+import { useSettings } from '../ui/useSettings';
+import { DIFFICULTY_LABELS } from '../types';
 import type { Side } from '../../workers/room/protocol';
 import './Tournaments.css';
 import './Rooms.css';
@@ -40,6 +42,12 @@ const POLL_MS = 2000;
 
 export default function QuickPlay({ onExit }: { onExit(): void }) {
   const [mode, setMode] = useState<Mode>({ kind: 'menu' });
+  const [settings] = useSettings();
+  const band = { min: settings.queueMinDifficulty, max: settings.queueMaxDifficulty };
+  const bandLabel =
+    band.min === band.max
+      ? `${band.min} / ${DIFFICULTY_LABELS[band.min] ?? ''}`
+      : `${band.min}-${band.max} (${DIFFICULTY_LABELS[band.min] ?? ''} to ${DIFFICULTY_LABELS[band.max] ?? ''})`;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const myRank = useMyRank();
@@ -75,7 +83,7 @@ export default function QuickPlay({ onExit }: { onExit(): void }) {
     setBusy(true);
     setError(null);
     try {
-      const result = await joinQueue();
+      const result = await joinQueue(band);
       if (result.status === 'matched') {
         enterMatch(result.match);
       } else {
@@ -104,7 +112,7 @@ export default function QuickPlay({ onExit }: { onExit(): void }) {
     setBusy(true);
     setError(null);
     try {
-      const result = await createPrivateGame();
+      const result = await createPrivateGame(band);
       setMode({ kind: 'private-host', inviteCode: result.invite_code });
       startWaitPolling();
     } catch (err) {
@@ -157,6 +165,10 @@ export default function QuickPlay({ onExit }: { onExit(): void }) {
               <p className="tiny muted">
                 Regulation 20 tossups against the next person who also wants a match. Rated — wins
                 and losses move your ELO.
+              </p>
+              <p className="tiny muted">
+                Questions: {bandLabel}. You're only paired with players whose range overlaps
+                yours. Change it in Settings → Quick Play.
               </p>
               <Button variant="primary" block onClick={() => void findMatch()} disabled={busy}>
                 {busy ? 'Finding…' : 'Find a match'}

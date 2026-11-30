@@ -48,6 +48,8 @@ export interface QuickPlayMatchRow {
   roomCode: string | null;
   createdAt: number;
   finishedAt: number | null;
+  minDifficulty: number;
+  maxDifficulty: number;
 }
 
 export type NewQuickPlayMatch = Omit<QuickPlayMatchRow, 'id'>;
@@ -62,18 +64,55 @@ export interface QuickPlayMatchPatch {
 
 export const REGULATION_TOSSUPS_DEFAULT = 20;
 
+/** Inclusive QB Reader difficulty band (0-10) a player queues with. */
+export interface DifficultyBand {
+  minDifficulty: number;
+  maxDifficulty: number;
+}
+
+/** The old fixed Quick Play band: regular to national high school. */
+export const DEFAULT_BAND: DifficultyBand = { minDifficulty: 3, maxDifficulty: 5 };
+
+/** Coerce a request body's min/max into a valid band (swapped if crossed). */
+export function parseBand(minRaw: unknown, maxRaw: unknown): DifficultyBand {
+  const clamp = (v: unknown, d: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(10, Math.max(0, Math.round(n))) : d;
+  };
+  let min = clamp(minRaw, DEFAULT_BAND.minDifficulty);
+  let max = clamp(maxRaw, DEFAULT_BAND.maxDifficulty);
+  if (min > max) [min, max] = [max, min];
+  return { minDifficulty: min, maxDifficulty: max };
+}
+
+/** The overlap of two bands, or null when they don't overlap. */
+export function overlapBand(a: DifficultyBand, b: DifficultyBand): DifficultyBand | null {
+  const min = Math.max(a.minDifficulty, b.minDifficulty);
+  const max = Math.min(a.maxDifficulty, b.maxDifficulty);
+  return min <= max ? { minDifficulty: min, maxDifficulty: max } : null;
+}
+
+export function bandDifficulties(b: DifficultyBand): number[] {
+  const out: number[] = [];
+  for (let d = b.minDifficulty; d <= b.maxDifficulty; d++) out.push(d);
+  return out;
+}
+
 /**
  * The storage shape Quick Play endpoints need. Production is
  * `d1QuickPlayStore()`; tests pass a plain in-memory shim.
  */
 export interface QuickPlayStore {
-  /** Oldest queued user other than `excludingUserId`, if any. */
-  peekQueue(excludingUserId: number): Promise<{ userId: number; joinedAt: number } | null>;
-  enqueue(userId: number, joinedAt: number): Promise<void>;
+  /** Oldest queued user other than `excludingUserId` whose band overlaps `band`. */
+  peekQueue(
+    excludingUserId: number,
+    band: DifficultyBand,
+  ): Promise<({ userId: number; joinedAt: number } & DifficultyBand) | null>;
+  enqueue(userId: number, joinedAt: number, band: DifficultyBand): Promise<void>;
   dequeue(userId: number): Promise<void>;
   isQueued(userId: number): Promise<boolean>;
-  /** When `userId` joined the queue, or null if they are not queued. */
-  queuedAt(userId: number): Promise<number | null>;
+  /** `userId`'s queue row (when they joined, their band), or null. */
+  queueEntry(userId: number): Promise<({ joinedAt: number } & DifficultyBand) | null>;
   createMatch(row: NewQuickPlayMatch): Promise<number>;
   getMatch(id: number): Promise<QuickPlayMatchRow | null>;
   getMatchByInviteCode(code: string): Promise<QuickPlayMatchRow | null>;
@@ -102,6 +141,8 @@ export interface QuickPlayRoomOpener {
       regulationTossups: number;
       /** AI entrants for the room to seat (see bots.ts). */
       bots?: Array<{ side: 'a' | 'b'; userId: number; name: string; elo: number }>;
+      /** QB Reader difficulties the room's questions are drawn from. */
+      difficulties?: number[];
     },
   ): Promise<void>;
 }
@@ -144,32 +185,43 @@ function rowToMatch(row: Record<string, unknown>): QuickPlayMatchRow {
     roomCode: strOrNull(row.room_code),
     createdAt: num(row.created_at),
     finishedAt: numOrNull(row.finished_at),
+    minDifficulty: row.min_difficulty == null ? DEFAULT_BAND.minDifficulty : num(row.min_difficulty),
+    maxDifficulty: row.max_difficulty == null ? DEFAULT_BAND.maxDifficulty : num(row.max_difficulty),
   };
 }
 
 /** Builds a QuickPlayStore around a Cloudflare D1Database. */
 export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
   return {
-    async peekQueue(excludingUserId) {
+    async peekQueue(excludingUserId, band) {
       const row = await db
         .prepare(
-          `SELECT user_id, joined_at FROM quickplay_queue
-             WHERE user_id != ?
+          `SELECT user_id, joined_at, min_difficulty, max_difficulty FROM quickplay_queue
+             WHERE user_id != ? AND min_difficulty <= ? AND max_difficulty >= ?
              ORDER BY joined_at ASC
              LIMIT 1`,
         )
-        .bind(excludingUserId)
-        .first<{ user_id: number; joined_at: number }>();
-      return row ? { userId: row.user_id, joinedAt: row.joined_at } : null;
+        .bind(excludingUserId, band.maxDifficulty, band.minDifficulty)
+        .first<{ user_id: number; joined_at: number; min_difficulty: number; max_difficulty: number }>();
+      return row
+        ? {
+            userId: row.user_id,
+            joinedAt: row.joined_at,
+            minDifficulty: num(row.min_difficulty),
+            maxDifficulty: num(row.max_difficulty),
+          }
+        : null;
     },
 
-    async enqueue(userId, joinedAt) {
+    async enqueue(userId, joinedAt, band) {
       await db
         .prepare(
-          `INSERT INTO quickplay_queue (user_id, joined_at) VALUES (?, ?)
-             ON CONFLICT(user_id) DO UPDATE SET joined_at = excluded.joined_at`,
+          `INSERT INTO quickplay_queue (user_id, joined_at, min_difficulty, max_difficulty)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(user_id) DO UPDATE SET joined_at = excluded.joined_at,
+               min_difficulty = excluded.min_difficulty, max_difficulty = excluded.max_difficulty`,
         )
-        .bind(userId, joinedAt)
+        .bind(userId, joinedAt, band.minDifficulty, band.maxDifficulty)
         .run();
     },
 
@@ -185,12 +237,18 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
       return row !== null;
     },
 
-    async queuedAt(userId) {
+    async queueEntry(userId) {
       const row = await db
-        .prepare('SELECT joined_at FROM quickplay_queue WHERE user_id = ?')
+        .prepare('SELECT joined_at, min_difficulty, max_difficulty FROM quickplay_queue WHERE user_id = ?')
         .bind(userId)
-        .first<{ joined_at: number }>();
-      return row ? num(row.joined_at) : null;
+        .first<{ joined_at: number; min_difficulty: number; max_difficulty: number }>();
+      return row
+        ? {
+            joinedAt: num(row.joined_at),
+            minDifficulty: num(row.min_difficulty),
+            maxDifficulty: num(row.max_difficulty),
+          }
+        : null;
     },
 
     async createMatch(r) {
@@ -198,8 +256,9 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
         .prepare(
           `INSERT INTO quickplay_matches
              (kind, rated, invite_code, entrant_a_user_id, entrant_b_user_id,
-              winner_user_id, state, regulation_tossups, room_code, created_at, finished_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              winner_user_id, state, regulation_tossups, room_code, created_at, finished_at,
+              min_difficulty, max_difficulty)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING id`,
         )
         .bind(
@@ -214,6 +273,8 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
           r.roomCode,
           r.createdAt,
           r.finishedAt,
+          r.minDifficulty,
+          r.maxDifficulty,
         )
         .first<{ id: number }>();
       return res?.id ?? 0;
@@ -223,7 +284,8 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
       const row = await db
         .prepare(
           `SELECT id, kind, rated, invite_code, entrant_a_user_id, entrant_b_user_id,
-                  winner_user_id, state, regulation_tossups, room_code, created_at, finished_at
+                  winner_user_id, state, regulation_tossups, room_code, created_at, finished_at,
+                  min_difficulty, max_difficulty
              FROM quickplay_matches WHERE id = ?`,
         )
         .bind(id)
@@ -235,7 +297,8 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
       const row = await db
         .prepare(
           `SELECT id, kind, rated, invite_code, entrant_a_user_id, entrant_b_user_id,
-                  winner_user_id, state, regulation_tossups, room_code, created_at, finished_at
+                  winner_user_id, state, regulation_tossups, room_code, created_at, finished_at,
+                  min_difficulty, max_difficulty
              FROM quickplay_matches WHERE invite_code = ?`,
         )
         .bind(code)
@@ -247,7 +310,8 @@ export function d1QuickPlayStore(db: D1Database): QuickPlayStore {
       const row = await db
         .prepare(
           `SELECT id, kind, rated, invite_code, entrant_a_user_id, entrant_b_user_id,
-                  winner_user_id, state, regulation_tossups, room_code, created_at, finished_at
+                  winner_user_id, state, regulation_tossups, room_code, created_at, finished_at,
+                  min_difficulty, max_difficulty
              FROM quickplay_matches
              WHERE (entrant_a_user_id = ? OR entrant_b_user_id = ?) AND state != 'finished'
              ORDER BY created_at DESC
@@ -309,10 +373,12 @@ export async function joinQueue(
   store: QuickPlayStore,
   userId: number,
   now: number,
+  band: DifficultyBand = DEFAULT_BAND,
 ): Promise<{ status: 'queued' } | { status: 'matched'; match: QuickPlayMatchRow }> {
-  const waiting = await store.peekQueue(userId);
-  if (!waiting) {
-    await store.enqueue(userId, now);
+  const waiting = await store.peekQueue(userId, band);
+  const shared = waiting ? overlapBand(waiting, band) : null;
+  if (!waiting || !shared) {
+    await store.enqueue(userId, now, band);
     return { status: 'queued' };
   }
   await store.dequeue(waiting.userId);
@@ -329,6 +395,7 @@ export async function joinQueue(
     roomCode: null,
     createdAt: now,
     finishedAt: null,
+    ...shared,
   });
   const match = await store.getMatch(id);
   if (!match) throw new Error('match create failed');
@@ -348,8 +415,8 @@ export async function backfillWithBot(
   now: number,
   rand: () => number = Math.random,
 ): Promise<QuickPlayMatchRow | null> {
-  const joinedAt = await store.queuedAt(userId);
-  if (joinedAt === null || now - joinedAt < BOT_BACKFILL_MS) return null;
+  const entry = await store.queueEntry(userId);
+  if (entry === null || now - entry.joinedAt < BOT_BACKFILL_MS) return null;
   const [bots, busy, elo] = await Promise.all([
     botStore.listBots(),
     botStore.busyBotIds(),
@@ -370,6 +437,8 @@ export async function backfillWithBot(
     roomCode: null,
     createdAt: now,
     finishedAt: null,
+    minDifficulty: entry.minDifficulty,
+    maxDifficulty: entry.maxDifficulty,
   });
   return store.getMatch(id);
 }
@@ -398,6 +467,7 @@ export async function createPrivateMatch(
   store: QuickPlayStore,
   hostUserId: number,
   now: number,
+  band: DifficultyBand = DEFAULT_BAND,
 ): Promise<QuickPlayMatchRow> {
   let code = randomInviteCode();
   // Collisions are astronomically unlikely (33^6) but cheap to guard anyway.
@@ -416,6 +486,7 @@ export async function createPrivateMatch(
     roomCode: null,
     createdAt: now,
     finishedAt: null,
+    ...band,
   });
   const match = await store.getMatch(id);
   if (!match) throw new Error('match create failed');
@@ -468,6 +539,7 @@ export async function openMatchRoom(
     entrantAKey: entrantKey(match.entrantAUserId),
     entrantBKey: entrantKey(entrantB),
     regulationTossups: match.regulationTossups,
+    difficulties: bandDifficulties(match),
     ...(bots.length > 0 ? { bots } : {}),
   });
   return code;
@@ -523,6 +595,8 @@ export interface QuickPlayMatchPublic {
   regulation_tossups: number;
   room_code: string | null;
   side: 'a' | 'b' | null;
+  min_difficulty: number;
+  max_difficulty: number;
 }
 
 function toMatchPublic(match: QuickPlayMatchRow, userId: number): QuickPlayMatchPublic {
@@ -534,7 +608,20 @@ function toMatchPublic(match: QuickPlayMatchRow, userId: number): QuickPlayMatch
     regulation_tossups: match.regulationTossups,
     room_code: match.roomCode,
     side: sideFor(match, userId),
+    min_difficulty: match.minDifficulty,
+    max_difficulty: match.maxDifficulty,
   };
+}
+
+/** `{min_difficulty, max_difficulty}` from a POST body; the default band if absent. */
+async function bandFromBody(request: Request): Promise<DifficultyBand> {
+  try {
+    const body = (await request.json()) as { min_difficulty?: unknown; max_difficulty?: unknown } | null;
+    if (body && typeof body === 'object') return parseBand(body.min_difficulty, body.max_difficulty);
+  } catch {
+    /* empty or non-JSON body */
+  }
+  return { ...DEFAULT_BAND };
 }
 
 function json(body: unknown, status = 200): Response {
@@ -554,7 +641,7 @@ async function handleQueueJoin(
 ): Promise<Response> {
   const me = await requireUser(request, authStore, ctx.now);
   if (!me) return json({ error: 'not signed in' }, 401);
-  const result = await joinQueue(store, me.id, ctx.now);
+  const result = await joinQueue(store, me.id, ctx.now, await bandFromBody(request));
   if (result.status === 'queued') return json({ status: 'queued' });
   const roomCode = await openMatchRoom(store, opener, result.match, botStore);
   return json({
@@ -612,7 +699,7 @@ async function handleCreatePrivate(
 ): Promise<Response> {
   const me = await requireUser(request, authStore, ctx.now);
   if (!me) return json({ error: 'not signed in' }, 401);
-  const match = await createPrivateMatch(store, me.id, ctx.now);
+  const match = await createPrivateMatch(store, me.id, ctx.now, await bandFromBody(request));
   return json({ invite_code: match.inviteCode, match: toMatchPublic(match, me.id) });
 }
 

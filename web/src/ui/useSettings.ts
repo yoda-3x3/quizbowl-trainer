@@ -71,6 +71,9 @@ export interface Settings {
   /** Inclusive QB Reader difficulty band, 0-10. */
   minDifficulty: number;
   maxDifficulty: number;
+  /** Quick Play queue difficulty band, 0-10. Separate from practice. */
+  queueMinDifficulty: number;
+  queueMaxDifficulty: number;
   /** Empty means every category. */
   categories: Category[];
   /** Empty means every subcategory of the selected categories. */
@@ -96,6 +99,8 @@ export const DEFAULT_SETTINGS: Settings = {
   postBuzzSeconds: 5,
   minDifficulty: DEFAULT_DIFFICULTIES[0] ?? 3,
   maxDifficulty: DEFAULT_DIFFICULTIES[DEFAULT_DIFFICULTIES.length - 1] ?? 5,
+  queueMinDifficulty: 3,
+  queueMaxDifficulty: 5,
   categories: [],
   subcategories: [],
   strictness: DEFAULT_STRICTNESS,
@@ -149,6 +154,9 @@ export function normalizeSettings(raw: unknown): Settings {
   let min = clamp(Number(r.minDifficulty ?? DEFAULT_SETTINGS.minDifficulty), 0, 10);
   let max = clamp(Number(r.maxDifficulty ?? DEFAULT_SETTINGS.maxDifficulty), 0, 10);
   if (min > max) [min, max] = [max, min];
+  let qMin = clamp(Number(r.queueMinDifficulty ?? DEFAULT_SETTINGS.queueMinDifficulty), 0, 10);
+  let qMax = clamp(Number(r.queueMaxDifficulty ?? DEFAULT_SETTINGS.queueMaxDifficulty), 0, 10);
+  if (qMin > qMax) [qMin, qMax] = [qMax, qMin];
 
   return {
     wpm: clamp(
@@ -163,6 +171,8 @@ export function normalizeSettings(raw: unknown): Settings {
     ),
     minDifficulty: min,
     maxDifficulty: max,
+    queueMinDifficulty: qMin,
+    queueMaxDifficulty: qMax,
     categories,
     subcategories,
     strictness: clamp(Number(r.strictness ?? DEFAULT_SETTINGS.strictness), 1, 12),

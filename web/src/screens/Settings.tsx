@@ -198,6 +198,26 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
           />
         </Sheet>
 
+        <Sheet title="Quick Play">
+          <SliderField
+            label="easiest"
+            value={settings.queueMinDifficulty}
+            min={0}
+            max={10}
+            format={(n) => `${n} / ${DIFFICULTY_LABELS[n] ?? ''}`}
+            onChange={(queueMinDifficulty) => set({ queueMinDifficulty })}
+          />
+          <SliderField
+            label="hardest"
+            value={settings.queueMaxDifficulty}
+            min={0}
+            max={10}
+            format={(n) => `${n} / ${DIFFICULTY_LABELS[n] ?? ''}`}
+            hint="Question difficulty for Quick Play matches. You're only paired with players whose range overlaps yours, and the match uses the overlap."
+            onChange={(queueMaxDifficulty) => set({ queueMaxDifficulty })}
+          />
+        </Sheet>
+
         <Sheet title="Categories">
           <CategoryPicker
             value={settings}

@@ -102,6 +102,10 @@ export class Room implements DurableObject {
         for (const p of Object.values(this.room.players)) p.connected = Boolean(p.bot);
         this.room.startedAt = null;
       }
+      const difficulties = await this.ctx.storage.get<number[]>('difficulties');
+      if (Array.isArray(difficulties) && difficulties.length > 0) {
+        this.queue = new TossupQueue({ ...defaultFilters(), difficulties });
+      }
       const wpm = await this.ctx.storage.get<number>('wpm');
       if (typeof wpm === 'number') this.wpm = wpm;
     });
@@ -178,6 +182,8 @@ export class Room implements DurableObject {
         kind?: 'bracket' | 'quickplay';
         /** AI entrants to seat now (see bots.ts). */
         bots?: Array<{ side?: string; userId?: number; name?: string; elo?: number }>;
+        /** QB Reader difficulties for this match's questions (Quick Play). */
+        difficulties?: number[];
       };
       if (this.room.code === '????' && typeof body.code === 'string') {
         this.room.code = body.code.toUpperCase();
@@ -197,6 +203,13 @@ export class Room implements DurableObject {
         // A random id like any browser's, so nothing on the wire says "bot".
         const id = crypto.randomUUID();
         addBot(this.room, id, String(b.name ?? 'player').slice(0, 32), level, Date.now(), side, userId);
+      }
+      const difficulties = (Array.isArray(body.difficulties) ? body.difficulties : [])
+        .map(Number)
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 10);
+      if (difficulties.length > 0) {
+        this.queue = new TossupQueue({ ...defaultFilters(), difficulties });
+        await this.ctx.storage.put('difficulties', difficulties);
       }
       await this.ctx.storage.put('room', this.room);
       return Response.json({ ok: true });
