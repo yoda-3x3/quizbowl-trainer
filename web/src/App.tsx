@@ -40,6 +40,7 @@ import { useMyRank } from './myRank';
 import Profile from './screens/Profile';
 import Leaderboard from './screens/Leaderboard';
 import { closeProfile, useProfileRoute, useStatsSync } from './profile';
+import Tour from './tour/Tour';
 
 type TabId = 'practice' | 'learn' | 'rooms' | 'tournaments' | 'leaderboard' | 'settings';
 type PracticeView = 'home' | PracticeMode;
@@ -180,6 +181,8 @@ export default function App() {
       </div>
 
       {showHelp ? <ShortcutsHelp onClose={() => setShowHelp(false)} isAdmin={isAdmin} /> : null}
+
+      <Tour tab={tab} onTab={(t) => { closeProfile(); setTab(t); }} />
 
       <TabBar<TabId>
         items={TABS}
