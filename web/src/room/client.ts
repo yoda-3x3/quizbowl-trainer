@@ -238,6 +238,21 @@ export class RoomClient {
     this.send({ t: 'next' });
   }
 
+  /** Room chat. Identity comes from the session cookie, never from here. */
+  chat(body: string): void {
+    this.send({ t: 'chat', body });
+  }
+
+  /** Casual-room host only; the server ignores anyone else. */
+  chatLock(lockDuringQuestions: boolean): void {
+    this.send({ t: 'chatLock', lockDuringQuestions });
+  }
+
+  /** True while the socket can carry a message right now. */
+  isOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
   close(): void {
     this.closedByUs = true;
     this.stopPinging();

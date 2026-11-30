@@ -8,10 +8,17 @@
  * the same instant because they all extrapolate from the same server clock.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { RoomSnapshot, ServerMessage, Side } from '../../workers/room/protocol';
+import type { ChatMessageView } from '../../workers/room/chatTypes';
 import { revealedAt, revealedCharsAt } from '../engine/pacing';
 import { RoomClient, type ConnectionState } from './client';
+import {
+  initialRoomChat,
+  roomChatReducer,
+  type RoomChatRejection,
+} from '../chat/roomChat';
+import { useLiveQuestionSignal } from '../chat/liveQuestion';
 
 export interface RoomView {
   connection: ConnectionState;
@@ -31,6 +38,14 @@ export interface RoomView {
   buzz(): void;
   answer(given: string): void;
   next(): void;
+  /** Room chat, oldest -> newest (chatHistory on join, then live). */
+  chatMessages: ChatMessageView[];
+  /** The server's last refusal of one of my chat lines, until cleared. */
+  chatRejection: RoomChatRejection | null;
+  /** False when the socket is down; the caller keeps the draft. */
+  sendChat(body: string): boolean;
+  setChatLock(lockDuringQuestions: boolean): void;
+  clearChatRejection(): void;
 }
 
 export function useRoom(
@@ -48,6 +63,10 @@ export function useRoom(
   const [revealed, setRevealed] = useState(0);
   const [revealedChars, setRevealedChars] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [chat, dispatchChat] = useReducer(roomChatReducer, initialRoomChat);
+
+  // The floating chat bubble steps aside while a question is live.
+  useLiveQuestionSignal(snapshot?.phase === 'reading' || snapshot?.phase === 'buzzed');
 
   // Guards against a late snapshot briefly rewinding the visible text.
   const lastQuestionId = useRef<string | null>(null);
@@ -56,6 +75,8 @@ export function useRoom(
 
   useEffect(() => {
     if (!code) return;
+    // A different room starts with an empty chat until its history arrives.
+    dispatchChat({ t: 'resetChat' });
 
     const client = new RoomClient(
       baseUrl,
@@ -75,6 +96,14 @@ export function useRoom(
         message: (m) => {
           if (m.t === 'judged') setLastJudged(m);
           if (m.t === 'error') setError(m.message);
+          if (
+            m.t === 'chatHistory' ||
+            m.t === 'chat' ||
+            m.t === 'chatDeleted' ||
+            m.t === 'chatRejected'
+          ) {
+            dispatchChat(m);
+          }
         },
       },
       side,
@@ -143,6 +172,21 @@ export function useRoom(
   const buzz = useCallback(() => clientRef.current?.buzz(), []);
   const answer = useCallback((g: string) => clientRef.current?.answer(g), []);
   const next = useCallback(() => clientRef.current?.next(), []);
+  const sendChat = useCallback((body: string) => {
+    const client = clientRef.current;
+    if (!client?.isOpen()) return false;
+    dispatchChat({ t: 'clearRejection' });
+    client.chat(body);
+    return true;
+  }, []);
+  const setChatLock = useCallback(
+    (v: boolean) => clientRef.current?.chatLock(v),
+    [],
+  );
+  const clearChatRejection = useCallback(
+    () => dispatchChat({ t: 'clearRejection' }),
+    [],
+  );
 
   return {
     connection,
@@ -157,5 +201,10 @@ export function useRoom(
     buzz,
     answer,
     next,
+    chatMessages: chat.messages,
+    chatRejection: chat.rejection,
+    sendChat,
+    setChatLock,
+    clearChatRejection,
   };
 }
