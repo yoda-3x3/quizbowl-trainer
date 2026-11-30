@@ -28,6 +28,7 @@ export default function TabBar<Id extends string>({
           key={item.id}
           type="button"
           className="tabbar__btn"
+          data-tour={`tab-${item.id}`}
           aria-current={item.id === active ? 'page' : undefined}
           onClick={() => onSelect(item.id)}
         >

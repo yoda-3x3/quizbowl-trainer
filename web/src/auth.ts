@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { TOS_VERSION } from '../workers/room/terms';
 
 export type AuthRole = 'user' | 'admin';
 
@@ -18,6 +19,21 @@ export interface AuthUser {
   id: number;
   username: string;
   role: AuthRole;
+  /** TOS_VERSION the user last accepted, null if never. Absent on older servers. */
+  tosVersion?: string | null;
+  /** True once the walkthrough was finished or skipped. */
+  tourDone?: boolean;
+}
+
+/** True when the signed-in user has accepted the current Terms of Service. */
+export function hasAcceptedTerms(user: Pick<AuthUser, 'tosVersion'> | null | undefined): boolean {
+  return user?.tosVersion === TOS_VERSION;
+}
+
+/** Extra fields a new account sends with signup. */
+export interface SignUpTerms {
+  acceptTerms: boolean;
+  birthYear: number;
 }
 
 export interface AuthState {
@@ -29,7 +45,7 @@ export interface AuthState {
 
 export interface AuthActions {
   signIn(username: string, password: string): Promise<AuthUser>;
-  signUp(username: string, password: string): Promise<AuthUser>;
+  signUp(username: string, password: string, terms: SignUpTerms): Promise<AuthUser>;
   signOut(): Promise<void>;
   refresh(): Promise<void>;
 }
@@ -137,10 +153,19 @@ export async function signIn(username: string, password: string): Promise<AuthUs
   }
 }
 
-export async function signUp(username: string, password: string): Promise<AuthUser> {
+export async function signUp(
+  username: string,
+  password: string,
+  terms: SignUpTerms,
+): Promise<AuthUser> {
   setState({ loading: true, error: null });
   try {
-    const res = await postJson('/api/auth/signup', { username, password });
+    const res = await postJson('/api/auth/signup', {
+      username,
+      password,
+      acceptTerms: terms.acceptTerms,
+      birthYear: terms.birthYear,
+    });
     if (!res.ok) {
       const error = await parseErrorBody(res);
       setState({ loading: false, error });
@@ -158,6 +183,13 @@ export async function signUp(username: string, password: string): Promise<AuthUs
     }
     throw err;
   }
+}
+
+/** Accepts the current Terms of Service, then refreshes the signed-in user. */
+export async function acceptTerms(): Promise<void> {
+  const res = await postJson('/api/auth/accept-terms', { version: TOS_VERSION });
+  if (!res.ok) throw new Error(await parseErrorBody(res));
+  await refreshAuth();
 }
 
 export async function signOut(): Promise<void> {

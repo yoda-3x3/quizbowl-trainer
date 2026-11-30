@@ -45,6 +45,7 @@ import SignIn from './SignIn';
 import SignUp from './SignUp';
 import VoiceToggles from '../voice/VoiceToggles';
 import ChatSettings from '../chat/ChatSettings';
+import { startTour } from '../tour/tourStore';
 
 type AuthView = 'none' | 'signin' | 'signup';
 
@@ -315,6 +316,20 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
             </p>
           ) : null}
           {notice ? <p className="tiny muted">{notice}</p> : null}
+        </Sheet>
+
+        <Sheet title="Help & legal">
+          <div className="row">
+            <Button small onClick={startTour}>
+              Replay tutorial
+            </Button>
+            <a className="btn btn--ghost btn--sm" href="#/terms">
+              Terms of Service
+            </a>
+            <a className="btn btn--ghost btn--sm" href="#/contact">
+              Contact &amp; feedback
+            </a>
+          </div>
         </Sheet>
       </div>
     </>

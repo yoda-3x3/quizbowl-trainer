@@ -51,6 +51,9 @@
  *   GET  /api/chat/ws                      -> websocket to the ChatHub DO (signed-in only)
  *   *    /api/chat/*                       -> lobby, DMs, friends, blocks, reports (chatApi.ts)
  *   *    /api/admin/chat/*                 -> chat moderation (chatAdmin.ts, admin-only)
+ *   POST /api/contact                      -> send a Contact & feedback message (signed in or out)
+ *   GET  /api/admin/contact?state=open|resolved -> contact inbox (admin-only)
+ *   POST /api/admin/contact/:id/resolve    -> mark a contact message resolved (admin-only)
  *
  * A room code maps to a Durable Object by name, so every client using the same
  * code reaches the same instance no matter which edge location they hit.
@@ -77,6 +80,7 @@ import { ChatHub, HUB_USER_HEADER } from './chatHub';
 import { d1ChatStore } from './chatStore';
 import type { HubPublish, HubPublisher } from './chatTypes';
 import { maybePostLobbyBotLine } from './botLobby';
+import { d1ContactStore, handleAdminContact, handleContact } from './contact';
 
 export { Room, ChatHub };
 
@@ -308,6 +312,18 @@ export default {
     if (url.pathname.startsWith('/api/admin')) {
       const authStore = d1Store(env.DB);
 
+      // Contact inbox, ahead of the ELO route and handleAdmin (which claims
+      // every /api/admin/* path).
+      if (url.pathname.startsWith('/api/admin/contact')) {
+        const response = await handleAdminContact(
+          request,
+          authStore,
+          d1ContactStore(env.DB),
+          contextFrom(request),
+        );
+        if (response) return response;
+      }
+
       // Set a user's ELO directly, ahead of the generic handleAdmin dispatch
       // (which always returns a Response for any /api/admin/* path, so this
       // has to be caught first). Lives in ratings.ts, not admin.ts, since
@@ -335,6 +351,17 @@ export default {
         tStore,
         packetStore,
         roomCloserFor(env),
+        contextFrom(request),
+      );
+      if (response) return response;
+    }
+
+    // Contact & feedback form. Works signed in or out.
+    if (url.pathname === '/api/contact') {
+      const response = await handleContact(
+        request,
+        d1Store(env.DB),
+        d1ContactStore(env.DB),
         contextFrom(request),
       );
       if (response) return response;

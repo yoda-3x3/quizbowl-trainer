@@ -16,8 +16,10 @@ import {
   type AuthStore,
   type RequestContext,
   type Role,
+  type SignupTerms,
   type StoredUser,
 } from '../auth';
+import { TOS_VERSION, ageGateError } from '../terms';
 import { parseSessionCookie } from '../session';
 
 class MemoryStore implements AuthStore {
@@ -48,6 +50,7 @@ class MemoryStore implements AuthStore {
     pwHash: string,
     role: Role,
     createdAt: number,
+    terms?: SignupTerms,
   ): Promise<number> {
     const id = this.nextId++;
     this.users.set(id, {
@@ -57,8 +60,25 @@ class MemoryStore implements AuthStore {
       role,
       createdAt,
       bannedAt: null,
+      tosVersion: terms?.tosVersion ?? null,
+      tourDoneAt: null,
+      birthYear: terms?.birthYear ?? null,
     });
+    if (terms) this.tosAcceptedAt.set(id, terms.tosAcceptedAt);
     return id;
+  }
+
+  public tosAcceptedAt = new Map<number, number>();
+
+  async setTosAccepted(userId: number, version: string, at: number): Promise<void> {
+    const u = this.users.get(userId);
+    if (u) u.tosVersion = version;
+    this.tosAcceptedAt.set(userId, at);
+  }
+
+  async setTourDone(userId: number, at: number): Promise<void> {
+    const u = this.users.get(userId);
+    if (u) u.tourDoneAt = at;
   }
 
   async createSession(
@@ -152,7 +172,7 @@ describe('POST /api/auth/signup', () => {
   it('400s on a short password', async () => {
     const store = new MemoryStore();
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'short' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'short', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -162,7 +182,7 @@ describe('POST /api/auth/signup', () => {
   it('400s on a username with illegal characters', async () => {
     const store = new MemoryStore();
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'a lice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'a lice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -172,7 +192,7 @@ describe('POST /api/auth/signup', () => {
   it('400s on a 2-character username', async () => {
     const store = new MemoryStore();
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'ab', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'ab', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -182,7 +202,7 @@ describe('POST /api/auth/signup', () => {
   it('seeds the first user as admin and sets a session cookie', async () => {
     const store = new MemoryStore();
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -191,19 +211,21 @@ describe('POST /api/auth/signup', () => {
     expect(token).not.toBeNull();
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     const body = await (res as Response).json();
-    expect(body).toEqual({ user: { id: 1, username: 'alice', role: 'admin' } });
+    expect(body).toEqual({
+      user: { id: 1, username: 'alice', role: 'admin', tosVersion: TOS_VERSION, tourDone: false },
+    });
     expect(store.users.get(1)?.role).toBe('admin');
   });
 
   it('second user is a plain user, not admin', async () => {
     const store = new MemoryStore();
     await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'bob', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'bob', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -216,12 +238,12 @@ describe('POST /api/auth/signup', () => {
   it('409s on a taken username', async () => {
     const store = new MemoryStore();
     await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
     const res = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -235,7 +257,7 @@ describe('POST /api/auth/signup', () => {
 
 async function seed(store: MemoryStore, now: number): Promise<void> {
   const res = await handleAuth(
-    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+    req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
     store,
     ctx({ now }),
   );
@@ -345,7 +367,7 @@ describe('POST /api/auth/signout', () => {
   it('clears the cookie and deletes the session row', async () => {
     const store = new MemoryStore();
     const signupRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -379,7 +401,7 @@ describe('GET /api/auth/me', () => {
   it('returns the user for a valid session', async () => {
     const store = new MemoryStore();
     const signupRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -391,13 +413,19 @@ describe('GET /api/auth/me', () => {
     );
     expect(res?.status).toBe(200);
     const body = (await (res as Response).json()) as { user: { id: number; username: string; role: Role } };
-    expect(body.user).toEqual({ id: 1, username: 'alice', role: 'admin' });
+    expect(body.user).toEqual({
+      id: 1,
+      username: 'alice',
+      role: 'admin',
+      tosVersion: TOS_VERSION,
+      tourDone: false,
+    });
   });
 
   it('401s when the session has expired', async () => {
     const store = new MemoryStore();
     const signupRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -414,7 +442,7 @@ describe('GET /api/auth/me', () => {
   it('401s when the backing user was banned', async () => {
     const store = new MemoryStore();
     const signupRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -442,7 +470,7 @@ describe('authenticate', () => {
   it('returns the user for a live session cookie', async () => {
     const store = new MemoryStore();
     const signupRes = await handleAuth(
-      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1' }),
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
       store,
       ctx(),
     );
@@ -472,5 +500,184 @@ describe('rateLimit', () => {
   it('resets after the window passes', () => {
     for (let i = 0; i < RATE_LIMIT_MAX; i++) rateLimit('k', NOW);
     expect(rateLimit('k', NOW + 11 * 60 * 1000)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Terms of Service, age gate, onboarding tour
+// ---------------------------------------------------------------------------
+
+// NOW is in 2023, so a 13-year-old (by year) was born in 2010.
+const NOW_YEAR = new Date(NOW).getUTCFullYear();
+
+describe('ageGateError', () => {
+  it('accepts exactly 13 by calendar year and rejects 12', () => {
+    expect(ageGateError(NOW_YEAR - 13, NOW)).toBeNull();
+    expect(ageGateError(NOW_YEAR - 12, NOW)).toBe('You must be at least 13 to make an account.');
+  });
+
+  it('rejects non-integers, the future and the implausible past', () => {
+    for (const bad of [undefined, null, '2000', 2000.5, NaN, 1899, NOW_YEAR + 1]) {
+      expect(ageGateError(bad, NOW)).toBe('Enter a valid birth year.');
+    }
+    expect(ageGateError(1900, NOW)).toBeNull();
+  });
+});
+
+describe('signup terms and birth year', () => {
+  async function signupWith(store: MemoryStore, extra: Record<string, unknown>) {
+    const res = (await handleAuth(
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', ...extra }),
+      store,
+      ctx(),
+    )) as Response;
+    return { res, body: (await res.json()) as { error?: string; user?: Record<string, unknown> } };
+  }
+
+  it('400s when acceptTerms is missing or not true, and stores nothing', async () => {
+    for (const extra of [
+      { birthYear: 2000 },
+      { acceptTerms: false, birthYear: 2000 },
+      { acceptTerms: 'yes', birthYear: 2000 },
+    ]) {
+      const store = new MemoryStore();
+      const { res, body } = await signupWith(store, extra);
+      expect(res.status).toBe(400);
+      expect(body.error).toBe('You need to agree to the Terms of Service.');
+      expect(store.users.size).toBe(0);
+      expect(store.sessions.size).toBe(0);
+    }
+  });
+
+  it('400s on a missing or bad birth year', async () => {
+    for (const birthYear of [undefined, 'abc', 1850, NOW_YEAR + 5, 2001.5]) {
+      const store = new MemoryStore();
+      const { res, body } = await signupWith(store, { acceptTerms: true, birthYear });
+      expect(res.status).toBe(400);
+      expect(body.error).toBe('Enter a valid birth year.');
+      expect(store.users.size).toBe(0);
+    }
+  });
+
+  it('rejects an under-13 signup and stores nothing', async () => {
+    const store = new MemoryStore();
+    const { res, body } = await signupWith(store, { acceptTerms: true, birthYear: NOW_YEAR - 12 });
+    expect(res.status).toBe(400);
+    expect(body.error).toBe('You must be at least 13 to make an account.');
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(store.users.size).toBe(0);
+    expect(store.sessions.size).toBe(0);
+  });
+
+  it('allows someone exactly 13 by year', async () => {
+    const store = new MemoryStore();
+    const { res } = await signupWith(store, { acceptTerms: true, birthYear: NOW_YEAR - 13 });
+    expect(res.status).toBe(200);
+    expect(store.users.get(1)?.birthYear).toBe(NOW_YEAR - 13);
+  });
+
+  it('stores tos version, acceptance time and birth year on success', async () => {
+    const store = new MemoryStore();
+    const { res, body } = await signupWith(store, { acceptTerms: true, birthYear: 2007 });
+    expect(res.status).toBe(200);
+    expect(body.user).toMatchObject({ tosVersion: TOS_VERSION, tourDone: false });
+    const u = store.users.get(1);
+    expect(u?.tosVersion).toBe(TOS_VERSION);
+    expect(u?.birthYear).toBe(2007);
+    expect(store.tosAcceptedAt.get(1)).toBe(NOW);
+  });
+});
+
+describe('accept-terms and tour-done', () => {
+  const TOKEN = 'a'.repeat(64);
+
+  async function signedInLegacyUser(store: MemoryStore): Promise<string> {
+    // An account from before the Terms existed: no tos_version, no birth year.
+    const id = await store.createUser('old', 'pbkdf2$1$AAAA$AAAA', 'user', NOW);
+    await store.createSession(TOKEN, id, NOW, NOW + 60_000);
+    return `session=${TOKEN}`;
+  }
+
+  async function me(store: MemoryStore, cookie: string) {
+    const res = (await handleAuth(req('GET', '/api/auth/me', undefined, cookie), store, ctx())) as Response;
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { user: Record<string, unknown> }).user;
+  }
+
+  it('me reports tosVersion null and tourDone false for a legacy account', async () => {
+    const store = new MemoryStore();
+    const cookie = await signedInLegacyUser(store);
+    expect(await me(store, cookie)).toEqual({
+      id: 1,
+      username: 'old',
+      role: 'user',
+      tosVersion: null,
+      tourDone: false,
+    });
+  });
+
+  it('accept-terms records the current version', async () => {
+    const store = new MemoryStore();
+    const cookie = await signedInLegacyUser(store);
+    const res = (await handleAuth(
+      req('POST', '/api/auth/accept-terms', { version: TOS_VERSION }, cookie),
+      store,
+      ctx({ now: NOW + 5 }),
+    )) as Response;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect((await me(store, cookie)).tosVersion).toBe(TOS_VERSION);
+    expect(store.tosAcceptedAt.get(1)).toBe(NOW + 5);
+  });
+
+  it('accept-terms rejects a stale version and a signed-out caller', async () => {
+    const store = new MemoryStore();
+    const cookie = await signedInLegacyUser(store);
+    const stale = (await handleAuth(
+      req('POST', '/api/auth/accept-terms', { version: '2000-01-01' }, cookie),
+      store,
+      ctx(),
+    )) as Response;
+    expect(stale.status).toBe(400);
+    expect((await me(store, cookie)).tosVersion).toBeNull();
+    const anon = (await handleAuth(
+      req('POST', '/api/auth/accept-terms', { version: TOS_VERSION }),
+      store,
+      ctx(),
+    )) as Response;
+    expect(anon.status).toBe(401);
+  });
+
+  it('tour-done flips tourDone and needs a session', async () => {
+    const store = new MemoryStore();
+    const cookie = await signedInLegacyUser(store);
+    const anon = (await handleAuth(req('POST', '/api/auth/tour-done', {}), store, ctx())) as Response;
+    expect(anon.status).toBe(401);
+    const res = (await handleAuth(req('POST', '/api/auth/tour-done', {}, cookie), store, ctx())) as Response;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect((await me(store, cookie)).tourDone).toBe(true);
+  });
+
+  it('signin returns the account fields too', async () => {
+    const store = new MemoryStore();
+    await handleAuth(
+      req('POST', '/api/auth/signup', { username: 'alice', password: 'password1', acceptTerms: true, birthYear: 2000 }),
+      store,
+      ctx(),
+    );
+    const res = (await handleAuth(
+      req('POST', '/api/auth/signin', { username: 'alice', password: 'password1' }),
+      store,
+      ctx(),
+    )) as Response;
+    const body = (await res.json()) as { user: Record<string, unknown> };
+    expect(body.user).toEqual({
+      id: 1,
+      username: 'alice',
+      role: 'admin',
+      tosVersion: TOS_VERSION,
+      tourDone: false,
+    });
   });
 });

@@ -200,6 +200,7 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
         <button
           type="button"
           className="mode-card mode-card--primary"
+          data-tour="practice-start"
           onClick={() => onStart('tossup')}
         >
           <span className="mode-card--primary__eyebrow">
