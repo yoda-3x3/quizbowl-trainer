@@ -83,6 +83,17 @@ describe('decideOnLoad', () => {
     expect(decideOnLoad({ ...base, hash: '#/u/12' })).toBe('none');
     expect(decideOnLoad({ ...base, hash: '#/terms' })).toBe('none');
   });
+
+  it('waits while the Terms gate is asking, then starts', () => {
+    expect(decideOnLoad({ ...base, blocked: true })).toBe('wait');
+    expect(decideOnLoad({ ...base, user: { tourDone: false }, blocked: true })).toBe('wait');
+    expect(decideOnLoad({ ...base, blocked: false })).toBe('start');
+  });
+
+  it('does not let the Terms gate hold up a tour that is already done', () => {
+    expect(decideOnLoad({ ...base, user: { tourDone: true }, blocked: true })).toBe('none');
+    expect(decideOnLoad({ ...base, localDone: true, user: {}, blocked: true })).toBe('sync');
+  });
 });
 
 describe('TOUR_STEPS', () => {

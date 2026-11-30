@@ -7,17 +7,52 @@
  * out of the way while the Terms page itself is open so the link can be read.
  */
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Button, Sheet } from './ui';
-import { acceptTerms, hasAcceptedTerms, useAuth } from './auth';
+import { acceptTerms, hasAcceptedTerms, useAuth, type AuthUser } from './auth';
 import { useTermsRoute } from './screens/Terms';
 
 /** Session-only: set by "Not now" so the gate stays closed until reload. */
 let dismissedThisLoad = false;
+const dismissListeners = new Set<() => void>();
+
+function setDismissedThisLoad(value: boolean): void {
+  dismissedThisLoad = value;
+  for (const l of dismissListeners) l();
+}
+
+function subscribeDismissed(listener: () => void): () => void {
+  dismissListeners.add(listener);
+  return () => {
+    dismissListeners.delete(listener);
+  };
+}
+
+const readDismissed = (): boolean => dismissedThisLoad;
 
 /** Test hook: forget a "Not now" from an earlier render. */
 export function __resetTermsGate(): void {
-  dismissedThisLoad = false;
+  setDismissedThisLoad(false);
+}
+
+/**
+ * True while the gate still wants an answer from this user (it has not been
+ * accepted or put off with "Not now"). Other first-run UI, like the
+ * walkthrough, waits on this so the two never stack. It stays true while the
+ * Terms page is open, because the gate comes back when that page closes.
+ */
+export function isTermsGatePending(
+  user: Pick<AuthUser, 'tosVersion'> | null | undefined,
+  dismissed: boolean,
+): boolean {
+  return !!user && !hasAcceptedTerms(user) && !dismissed;
+}
+
+/** Hook form of `isTermsGatePending` for the signed-in user. */
+export function useTermsGatePending(): boolean {
+  const auth = useAuth();
+  const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed, readDismissed);
+  return isTermsGatePending(auth.user, dismissed);
 }
 
 export default function TermsGate() {
@@ -31,7 +66,7 @@ export default function TermsGate() {
   if (!user || hasAcceptedTerms(user) || dismissed || onTermsPage) return null;
 
   const notNow = () => {
-    dismissedThisLoad = true;
+    setDismissedThisLoad(true);
     setDismissed(true);
   };
 

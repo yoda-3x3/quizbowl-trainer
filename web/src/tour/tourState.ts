@@ -48,7 +48,8 @@ export type LoadDecision = 'wait' | 'start' | 'sync' | 'none';
 
 /**
  * What to do when the app loads (or auth settles).
- * - wait: auth is still loading.
+ * - wait: auth is still loading, or the Terms gate is still asking (`blocked`);
+ *   the tour waits so the two never stack.
  * - start: neither this device nor the account says the tour is done.
  * - sync: this device finished it but the signed-in account does not know yet.
  * - none: done everywhere that matters, or a #/... route (a profile, Terms,
@@ -59,6 +60,8 @@ export function decideOnLoad(input: {
   localDone: boolean;
   user: { tourDone?: boolean } | null;
   hash: string;
+  /** True while another first-run modal (the Terms gate) is showing. */
+  blocked?: boolean;
 }): LoadDecision {
   if (input.loading) return 'wait';
   const accountDone = input.user?.tourDone === true;
@@ -67,5 +70,5 @@ export function decideOnLoad(input: {
   }
   if (accountDone) return 'none';
   if (input.hash.startsWith('#/')) return 'none';
-  return 'start';
+  return input.blocked ? 'wait' : 'start';
 }

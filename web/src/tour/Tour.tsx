@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../auth';
+import { useTermsGatePending } from '../TermsGate';
 import { Button } from '../ui';
 import { TOUR_STEPS, type TourStep, type TourTab } from './tourSteps';
 import { INITIAL_TOUR, decideOnLoad, tourReducer } from './tourState';
@@ -62,8 +63,9 @@ function focusables(root: HTMLElement): HTMLElement[] {
 
 export default function Tour({ tab, onTab }: TourProps) {
   const auth = useAuth();
-  // The user object gains `tourDone` on the account branch; read it loosely.
-  const user = auth.user as ({ tourDone?: boolean } & object) | null;
+  const user = auth.user;
+  // The Terms gate goes first; the tour starts once it is accepted or put off.
+  const termsPending = useTermsGatePending();
   const signedIn = auth.user !== null;
   const [state, dispatch] = useReducer(tourReducer, INITIAL_TOUR);
   const decided = useRef(false);
@@ -90,12 +92,13 @@ export default function Tour({ tab, onTab }: TourProps) {
       localDone: readLocalTourDone(),
       user,
       hash: window.location.hash,
+      blocked: termsPending,
     });
     if (decision === 'wait') return;
     decided.current = true;
     if (decision === 'start') dispatch({ type: 'start', count: TOUR_STEPS.length });
     else if (decision === 'sync') postTourDone();
-  }, [auth.loading, user]);
+  }, [auth.loading, user, termsPending]);
 
   // Replay from Settings.
   useEffect(

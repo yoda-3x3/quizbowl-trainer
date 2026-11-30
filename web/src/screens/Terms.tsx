@@ -130,7 +130,10 @@ export default function Terms({ onExit }: TermsProps) {
           </p>
           <ul>
             <li>You can report a message or a player. Reports go to the moderators.</li>
-            <li>Some words and links are filtered automatically.</li>
+            <li>
+              Some words are filtered automatically, and links open with a warning before you
+              leave the site.
+            </li>
             <li>
               Moderators can delete messages, mute players for a while, or ban accounts. Serious
               or repeated problems lead to a ban.

@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import TermsGate, { __resetTermsGate } from '../TermsGate';
+import TermsGate, { __resetTermsGate, isTermsGatePending } from '../TermsGate';
 import Terms, { isTermsHash } from '../screens/Terms';
 import SignUp, { birthYearHint } from '../screens/SignUp';
 import { __resetAuth, __setAuth, hasAcceptedTerms } from '../auth';
@@ -58,6 +58,13 @@ describe('TermsGate', () => {
   it('shows for a legacy account that never accepted', () => {
     __setAuth({ user: user(null), loading: false });
     expect(renderToString(createElement(TermsGate))).toContain('data-testid="terms-gate"');
+  });
+
+  it('is pending only for a signed-in user who has not answered', () => {
+    expect(isTermsGatePending(null, false)).toBe(false);
+    expect(isTermsGatePending(user(TOS_VERSION), false)).toBe(false);
+    expect(isTermsGatePending(user(null), false)).toBe(true);
+    expect(isTermsGatePending(user('2025-01-01'), true)).toBe(false);
   });
 });
 
