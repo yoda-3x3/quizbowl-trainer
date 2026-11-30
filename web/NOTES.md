@@ -356,3 +356,35 @@ show tags next to author names. Nothing forum-specific exists yet.
 - **Activity.** A cron (`[triggers]` in `wrangler.toml`, prod only, since qa/prev/dev share the database) runs every 10 minutes. Each tick plays 4 simulated bot-vs-bot rated matches. Outcomes use each bot's seeded "true" ELO, so ratings drift around it rather than random-walking away. Test locally with `wrangler dev --test-scheduled`, then `curl "localhost:<port>/__scheduled?cron=*/10+*+*+*+*"`.
 - **Always under the top human; God is human-only.** `ensureBotCeiling` (botStore.ts) runs before leaderboard, rating and profile reads, after a match room reports a result, and in the cron. If any bot has reached the top human's ELO, it rescales the whole bot field (order and spread kept) so the best bot sits 5 below the top human.
 - **Secrecy.** Only the admin dashboard knows a bot is a bot: `is_bot` on the admin user list, shown as an "AI player" badge with no role picker. Public endpoints, profiles and the room wire format never say so, and in-room bot player ids are random UUIDs like any browser's.
+
+## Chat (lobby, DMs, friends, room chat, moderation)
+
+Signed-in members can chat in one global **lobby**, in **DMs**, and inside **rooms / Quick Play / bracket matches**. They can also add **friends**.
+
+**Where things live**
+- Shared contract: `workers/room/chatTypes.ts` (views, hub events, `ChatStore`). Room-chat wire types: `protocol.ts`.
+- Rules: `chatFilter.ts` (masking/blocking), `chatPolicy.ts` (mute, 24h gate, rate limits, reason text; also imported by the client).
+- Storage + REST: `chatStore.ts`, `chatApi.ts` (`/api/chat/*`), `chatAdmin.ts` (`/api/admin/chat/*`). Migration `0013_chat.sql`.
+- Live delivery: the `ChatHub` Durable Object (`chatHub.ts`, binding `CHAT_HUB`, DO migration tag `v2`) handles the lobby, DMs, friend presence, deletes and mutes over hibernatable websockets at `/api/chat/ws`. Room chat rides the existing Room DO socket (`roomChat.ts`).
+- Bots: `botChat.ts` (line bank, ~50/50 burn vs friendly persona per bot) and `botLobby.ts` (rare lobby posts from the cron).
+- Client: `src/chat/**` (Chat tab, bubble, room panel, settings). Admin moderation: `src/screens/admin/Chat.tsx`.
+
+**Rules**
+- Every send runs, in order: signed in → mute / 24h account-age gate (lobby and room only; DMs and friend requests work right away; admins exempt) → room question lock → `filterMessage` → rate limit (5 per 10s, 30 per min, no repeats within 30s, counted across all surfaces) → insert.
+- Filter: swears keep only their first letter (`f***`); slurs and explicit terms reject the whole message. Quizbowl answerlines are allowlisted by leaving ambiguous words off the lists (Moby-Dick, Hooker, Gay-Lussac, retarded potential). Links are allowed; the client shows a "You're leaving Quizbowl Trainer" confirm.
+- 500 characters max. Bodies are always rendered as text, never HTML.
+- Room chat is locked while a question is read or a buzz is open. That's always the case in matches; the host of a casual room (first signed-in joiner) can toggle it.
+- DMs: friends DM directly. Anyone else starts a **message request** (the requester can send at most 3 messages until it's accepted). "Who can message me: Everyone / Nobody" is in Settings.
+- Blocks are silent. They hide the other person's lobby/room messages both ways, end any friendship, and turn later DMs into *shadow* messages that only the sender sees.
+- Reports: one per user per message. A message with 3 distinct reporters is auto-hidden until an admin acts. Admins can dismiss, delete, mute (1h / 24h / 7d / permanent, across all surfaces) and browse any DM thread.
+- Retention (cron): room chat 7 days, lobby and DMs 90 days. Messages with an open report, or resolved less than 90 days ago, are kept.
+
+**Bots must stay undetectable.** No non-admin response carries a role. A friend request or DM to a bot is stored as suppressed and never delivered, and the sender sees exactly what they'd see from a human who never answers (same as `dm_policy = 'nobody'`). `chatApi.test.ts` asserts byte-identical sender-visible responses for a bot, a silent human, a "nobody" user and a blocker. Bots chat only in matches they play (35% per event, max 5 per match, 1.5–5s delay, never while locked) and rarely in the lobby (60% per 10-min cron tick, only while a human is connected). They never reply to anyone.
+
+**Local check**
+```
+npx wrangler d1 migrations apply qb-trainer-auth --local --persist-to .wrangler/state-e2e
+npx wrangler dev --local --port <free port> --persist-to .wrangler/state-e2e   # needs INTERNAL_SECRET in .dev.vars
+QB_API_TARGET=http://127.0.0.1:<that port> npm run dev
+```
+The first account on a fresh DB becomes admin. New accounts can't post in the lobby or rooms for 24h. To test that locally, backdate them with `wrangler d1 execute ... --command "UPDATE users SET created_at = created_at - 3*86400000 WHERE id = ..."`.
