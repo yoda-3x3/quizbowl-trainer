@@ -13,6 +13,7 @@ import { useAuth } from '../auth';
 import RankBadge from '../RankBadge';
 import { PlayerName, TagChips } from '../TagChips';
 import { fetchProfile, profileUrl, syncAttempts, type PublicProfile } from '../profile';
+import { teamOf } from '../teams';
 import './Profile.css';
 
 function ago(at: number, now: number): string {
@@ -104,26 +105,7 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
           </Sheet>
         ) : (
           <>
-            <Sheet className="profile__head">
-              <div className="profile__identity">
-                <h2 className="profile__name">{profile.username}</h2>
-                <TagChips tags={profile.tags} />
-                <p className="tiny muted">
-                  Joined {new Date(profile.joined_at).toLocaleDateString()} ·{' '}
-                  {profile.rating.wins}W {profile.rating.losses}L rated
-                </p>
-              </div>
-              <RankBadge
-                rating={{
-                  user_id: profile.user_id,
-                  username: profile.username,
-                  elo: profile.rating.elo,
-                  wins: profile.rating.wins,
-                  losses: profile.rating.losses,
-                  rank: profile.rating.rank,
-                }}
-              />
-            </Sheet>
+            <ProfileHead profile={profile} />
 
             <Sheet
               title="By category"
@@ -223,5 +205,40 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
         )}
       </div>
     </>
+  );
+}
+
+/** Name, team, tags, join date and rank badge. Same rendering for every player. */
+export function ProfileHead({ profile }: { profile: PublicProfile }) {
+  const team = teamOf(profile);
+  return (
+    <Sheet className="profile__head">
+      <div className="profile__identity">
+        <h2 className="profile__name">{profile.username}</h2>
+        {team ? (
+          <p
+            className="profile__team"
+            style={{ margin: 0, fontWeight: 600, color: 'var(--ink-soft)', overflowWrap: 'anywhere' }}
+          >
+            {team.name}
+          </p>
+        ) : null}
+        <TagChips tags={profile.tags} />
+        <p className="tiny muted">
+          Joined {new Date(profile.joined_at).toLocaleDateString()} ·{' '}
+          {profile.rating.wins}W {profile.rating.losses}L rated
+        </p>
+      </div>
+      <RankBadge
+        rating={{
+          user_id: profile.user_id,
+          username: profile.username,
+          elo: profile.rating.elo,
+          wins: profile.rating.wins,
+          losses: profile.rating.losses,
+          rank: profile.rating.rank,
+        }}
+      />
+    </Sheet>
   );
 }

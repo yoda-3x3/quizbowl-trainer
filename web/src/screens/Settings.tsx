@@ -8,7 +8,7 @@
  * than breaking the screen.
  */
 
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useReducer, useState, type KeyboardEvent } from 'react';
 import {
   DIFFICULTY_LABELS,
 } from '../types';
@@ -46,6 +46,18 @@ import SignUp from './SignUp';
 import VoiceToggles from '../voice/VoiceToggles';
 import ChatSettings from '../chat/ChatSettings';
 import { startTour } from '../tour/tourStore';
+import TeamPicker from '../TeamPicker';
+import {
+  choiceIsValid,
+  fetchMyTeam,
+  initialTeamPicker,
+  pickerChoice,
+  requestTeam,
+  setMyTeam,
+  teamErrorText,
+  teamPickerReducer,
+  type MyTeam,
+} from '../teams';
 
 type AuthView = 'none' | 'signin' | 'signup';
 
@@ -153,6 +165,8 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
             )}
           </Sheet>
         )}
+
+        {auth.user && authView === 'none' ? <TeamSettings key={auth.user.id} /> : null}
 
         {/* Signed-in only; renders nothing otherwise. */}
         <ChatSettings />
@@ -467,5 +481,184 @@ function RankBackdropToggle({
           : 'Sign in and play rated matches to unlock a backdrop for your rank.'}
       </p>
     </div>
+  );
+}
+
+/**
+ * The signed-in player's team: current team or "No team", a pending request
+ * awaiting review, Change (the same picker as sign-up) and Leave team.
+ */
+export function TeamSettings({ initial = null }: { initial?: MyTeam | null }) {
+  const [mine, setMine] = useState<MyTeam | null>(initial);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [picker, dispatch] = useReducer(teamPickerReducer, initialTeamPicker);
+  const choice = pickerChoice(picker);
+
+  useEffect(() => {
+    if (initial) return;
+    let live = true;
+    fetchMyTeam()
+      .then((m) => {
+        if (live) setMine(m);
+      })
+      .catch((err: unknown) => {
+        if (live) setLoadError(err instanceof Error ? err.message : 'failed to load');
+      });
+    return () => {
+      live = false;
+    };
+  }, [initial]);
+
+  const reload = async () => {
+    setMine(await fetchMyTeam());
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (choice.kind === 'request') {
+        await requestTeam(choice.request);
+        setNotice("Thanks. We'll review it and add it to the list.");
+      } else {
+        await setMyTeam(choice.kind === 'team' ? choice.team.id : null);
+      }
+      await reload();
+      setEditing(false);
+      dispatch({ type: 'reset' });
+    } catch (err) {
+      setError(teamErrorText(err instanceof Error ? err.message : 'Could not save.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leave = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await setMyTeam(null);
+      await reload();
+      setConfirmLeave(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not leave the team.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pending = mine?.request && mine.request.status === 'pending' ? mine.request : null;
+
+  return (
+    <Sheet title="Team">
+      {loadError ? (
+        <p className="banner banner--warn">{loadError}</p>
+      ) : !mine ? (
+        <p className="tiny muted">Loading team.</p>
+      ) : (
+        <>
+          <p className="tiny">
+            {mine.team ? (
+              <>
+                Your team: <strong>{mine.team.name}</strong>
+              </>
+            ) : (
+              'No team'
+            )}
+          </p>
+          {pending ? (
+            <p className="tiny muted">Waiting for review: {pending.name}</p>
+          ) : null}
+
+          {editing ? (
+            <>
+              <TeamPicker
+                state={picker}
+                dispatch={(action) => {
+                  setError(null);
+                  dispatch(action);
+                }}
+                error={error}
+                disabled={busy}
+              />
+              <div className="row">
+                <Button
+                  small
+                  variant="primary"
+                  disabled={busy || !choiceIsValid(choice)}
+                  onClick={() => void save()}
+                >
+                  {busy ? 'Saving…' : 'Save'}
+                </Button>
+                <Button
+                  small
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditing(false);
+                    setError(null);
+                    dispatch({ type: 'reset' });
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </>
+          ) : confirmLeave ? (
+            <>
+              <p className="tiny muted">
+                You can join again later from this section.
+              </p>
+              <div className="row">
+                <Button small variant="danger" disabled={busy} onClick={() => void leave()}>
+                  {busy ? 'Leaving…' : 'Yes, leave team'}
+                </Button>
+                <Button
+                  small
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setConfirmLeave(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="row">
+              <Button
+                small
+                onClick={() => {
+                  setEditing(true);
+                  setNotice(null);
+                }}
+              >
+                Change
+              </Button>
+              {mine.team ? (
+                <Button
+                  small
+                  variant="ghost"
+                  onClick={() => {
+                    setConfirmLeave(true);
+                    setNotice(null);
+                  }}
+                >
+                  Leave team
+                </Button>
+              ) : null}
+            </div>
+          )}
+          {error && !editing ? <p className="banner banner--warn">{error}</p> : null}
+          {notice ? <p className="tiny muted">{notice}</p> : null}
+        </>
+      )}
+    </Sheet>
   );
 }

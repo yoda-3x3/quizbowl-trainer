@@ -6,10 +6,20 @@
  * client-side check is only a hint and the server is still the source of truth.
  */
 
-import { useState, type FormEvent } from 'react';
+import { useReducer, useState, type FormEvent } from 'react';
 import { Button, Field, Sheet, TextInput } from '../ui';
 import { useAuth } from '../auth';
 import { ageGateError } from '../../workers/room/terms';
+import TeamPicker from '../TeamPicker';
+import {
+  choiceIsValid,
+  initialTeamPicker,
+  isTeamError,
+  pickerChoice,
+  signupTeamFields,
+  teamErrorText,
+  teamPickerReducer,
+} from '../teams';
 
 export interface SignUpProps {
   onDone?(): void;
@@ -51,6 +61,9 @@ export default function SignUp({ onDone, onSwitchToSignIn, onCancel }: SignUpPro
   const [agreed, setAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [teamError, setTeamError] = useState<string | null>(null);
+  const [teamState, teamDispatch] = useReducer(teamPickerReducer, initialTeamPicker);
+  const teamChoice = pickerChoice(teamState);
 
   const uHint = usernameHint(username);
   const pHint = passwordHint(password);
@@ -64,6 +77,7 @@ export default function SignUp({ onDone, onSwitchToSignIn, onCancel }: SignUpPro
     confirm === password &&
     yearOk &&
     agreed &&
+    choiceIsValid(teamChoice) &&
     !submitting;
 
   const submit = async (e: FormEvent) => {
@@ -71,14 +85,21 @@ export default function SignUp({ onDone, onSwitchToSignIn, onCancel }: SignUpPro
     if (!canSubmit) return;
     setSubmitting(true);
     setLocalError(null);
+    setTeamError(null);
     try {
       await auth.signUp(username.trim(), password, {
         acceptTerms: agreed,
         birthYear: Number(birthYear),
+        ...signupTeamFields(teamChoice),
       });
       onDone?.();
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Sign-up failed.');
+      const message = err instanceof Error ? err.message : 'Sign-up failed.';
+      if (teamChoice.kind !== 'none' && isTeamError(message)) {
+        setTeamError(teamErrorText(message));
+      } else {
+        setLocalError(message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -157,6 +178,15 @@ export default function SignUp({ onDone, onSwitchToSignIn, onCancel }: SignUpPro
             onChange={(e) => setBirthYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
           />
         </Field>
+        <TeamPicker
+          state={teamState}
+          dispatch={(action) => {
+            setTeamError(null);
+            teamDispatch(action);
+          }}
+          error={teamError}
+          disabled={submitting}
+        />
         <label className="row tiny" style={{ gap: 8 }}>
           <input
             type="checkbox"
