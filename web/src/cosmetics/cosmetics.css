@@ -1,0 +1,170 @@
+/* Cosmetics: animated backdrops, buzz effects, reading style.
+   Everything here is opt-in from Settings → Cosmetics and keyed off either a
+   .cosmetic-backdrop element or a data attribute on <html>. */
+
+/* --- backdrops ----------------------------------------------------------- */
+
+.cosmetic-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.cosmetic-backdrop__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cosmetic-backdrop__layer {
+  position: absolute;
+  inset: -20%;
+}
+
+.cosmetic-backdrop--aurora .cosmetic-backdrop__layer {
+  background:
+    radial-gradient(40% 30% at 25% 30%, color-mix(in srgb, var(--accent) 32%, transparent), transparent 70%),
+    radial-gradient(35% 28% at 70% 25%, color-mix(in srgb, var(--good) 26%, transparent), transparent 70%),
+    radial-gradient(45% 30% at 55% 70%, color-mix(in srgb, var(--gold) 20%, transparent), transparent 70%);
+  filter: blur(30px);
+  opacity: 0.55;
+  animation: qbt-aurora 28s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes qbt-aurora {
+  from {
+    transform: translate3d(-4%, 0, 0) rotate(0deg) scale(1);
+  }
+  to {
+    transform: translate3d(4%, -3%, 0) rotate(8deg) scale(1.08);
+  }
+}
+
+.cosmetic-backdrop--grid .cosmetic-backdrop__layer {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(70% 60% at 50% 40%, #000 30%, transparent 80%);
+  -webkit-mask-image: radial-gradient(70% 60% at 50% 40%, #000 30%, transparent 80%);
+  animation: qbt-grid 6s linear infinite;
+}
+
+@keyframes qbt-grid {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 44px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cosmetic-backdrop__layer {
+    animation: none !important;
+  }
+}
+
+/* --- buzz effects -------------------------------------------------------- */
+
+.buzzfx-confetti {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 200;
+  pointer-events: none;
+}
+
+.buzzfx-glow {
+  animation: qbt-buzz-glow 1.2s var(--ease-standard, ease) both;
+  --buzzfx-c: var(--good);
+}
+
+.buzzfx-glow--gold {
+  --buzzfx-c: var(--gold);
+}
+
+@keyframes qbt-buzz-glow {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--buzzfx-c) 0%, transparent);
+  }
+  25% {
+    box-shadow: 0 0 0 3px var(--buzzfx-c), 0 0 28px 4px color-mix(in srgb, var(--buzzfx-c) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--buzzfx-c) 0%, transparent);
+  }
+}
+
+.buzzfx-shake {
+  animation: qbt-buzz-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes qbt-buzz-shake {
+  15%,
+  85% {
+    transform: translateX(-2px);
+  }
+  30%,
+  70% {
+    transform: translateX(4px);
+  }
+  45%,
+  55% {
+    transform: translateX(-6px);
+  }
+}
+
+.buzzfx-negline {
+  outline: 2px solid var(--bad);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Still glows: the colour change carries the meaning, nothing moves. */
+  .buzzfx-glow {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--buzzfx-c);
+  }
+  .buzzfx-shake {
+    animation: none;
+  }
+}
+
+/* --- reading style ------------------------------------------------------- */
+
+:root[data-read-font] .read,
+:root[data-read-font] .rival-read,
+:root[data-read-font] .mod-read {
+  font-family: var(--qbt-read-font);
+}
+
+/* Drop cap: the question card's first letter, large and in the accent. */
+:root[data-read-dropcap] .read--card::first-letter,
+:root[data-read-dropcap] .mod-read::first-letter {
+  float: left;
+  font-size: 2.9em;
+  line-height: 0.86;
+  margin: 0.06em 0.08em 0 0;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* Follow-cursor: a soft band trails the reading caret, so the eye always
+   lands on the words being read right now. */
+:root[data-read-follow] .read__caret,
+:root[data-read-follow] .rival-caret {
+  box-shadow: -3.5em 0 1.2em -0.6em color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 2px;
+  /* A blinking highlight is hard to read under; keep the band steady. */
+  animation: none;
+}
+
+:root[data-read-follow] .mod-word--current {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 4px;
+}

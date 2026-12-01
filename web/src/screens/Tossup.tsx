@@ -50,6 +50,7 @@ import {
   useVoiceSettings,
 } from '../voice/useVoice';
 import { useLiveQuestionSignal } from '../chat/liveQuestion';
+import { effectFor, useBuzzEffect } from '../cosmetics/effects';
 
 export interface TossupProtestPayload {
   questionId: string;
@@ -463,6 +464,8 @@ export default function Tossup({ onExit, onProtest, source, title = 'Tossups' }:
 
   const result = reader.result;
   const accepted = result?.judgement.directive === 'accept';
+  // Cosmetic only (off unless turned on in Settings): confetti / glow / shake.
+  useBuzzEffect(result ? effectFor(result.points, result.powered) : null, result && current ? current.id : null, readCardRef);
   // Read-aloud means playing by ear: no text until the tossup is resolved.
   const hideForVoice = voice.read && current !== null && reader.phase !== 'resolved';
 
