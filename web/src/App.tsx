@@ -36,6 +36,10 @@ import SettingsScreen from './screens/Settings';
 import Rooms from './screens/Rooms';
 import Learn from './screens/Learn';
 import OacMatch from './screens/OacMatch';
+import Lightning from './screens/Lightning';
+import FirstLines from './screens/FirstLines';
+import Coach from './screens/Coach';
+import FastCalc from './screens/FastCalc';
 import StudyMode from './art/StudyMode';
 import Tournaments from './screens/Tournaments';
 import Admin from './screens/Admin';
@@ -351,6 +355,10 @@ function ShortcutsHelp({
           <ShortcutRow keys={['V']} label="Vision trainer" />
           <ShortcutRow keys={['O']} label="OAC match" />
           <ShortcutRow keys={['I']} label="Import a packet" />
+          <ShortcutRow keys={['L']} label="Lightning" />
+          <ShortcutRow keys={['F']} label="First Lines" />
+          <ShortcutRow keys={['C']} label="Coach Mode (then C or → for the next clue)" />
+          <ShortcutRow keys={['M']} label="Fast Calculations" />
           <ShortcutRow keys={['Space']} label="Buzz (while reading)" />
           <ShortcutRow keys={['Enter']} label="Submit answer, or next question" />
           <ShortcutRow keys={['Shift', 'Enter']} label="I don't know (give up, see the answer)" />
@@ -430,6 +438,14 @@ function Practice({
           <OacMatch />
         </Screen>
       );
+    case 'lightning':
+      return <Lightning onExit={onExit} />;
+    case 'firstlines':
+      return <FirstLines onExit={onExit} />;
+    case 'coach':
+      return <Coach onExit={onExit} />;
+    case 'fastcalc':
+      return <FastCalc onExit={onExit} />;
     case 'import':
       return (
         <Screen title="Import a packet" onExit={onExit}>
