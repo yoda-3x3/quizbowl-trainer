@@ -487,6 +487,48 @@ export async function listDmThreadMessages(
   return body.messages ?? [];
 }
 
+/** A group chat or team chat the user belongs to (admin view). */
+export interface AdminGroupChat {
+  /** `group:<id>` or `team:<id>`. */
+  channel: string;
+  name: string;
+  kind: 'group' | 'team';
+  memberCount: number;
+  lastMessageAt: number | null;
+  count: number;
+}
+
+export async function listUserGroupChats(userId: number): Promise<AdminGroupChat[]> {
+  const body = await getJson<{ groups: AdminGroupChat[] }>(
+    `/api/admin/chat/groups?userId=${userId}`,
+  );
+  return body.groups ?? [];
+}
+
+/**
+ * Path for a channel id. `group:<n>`, `team:<n>` and `room:<CODE>[:a|b]` are
+ * sent as-is (the routes are spelled with the raw channel); anything else is
+ * percent-encoded so it stays one path segment.
+ */
+export function adminChannelPath(channel: string): string {
+  const safe = /^(group:\d+|team:\d+|room:[A-Za-z0-9]+(:[ab])?)$/.test(channel)
+    ? channel
+    : encodeURIComponent(channel);
+  return `/api/admin/chat/channel/${safe}`;
+}
+
+/** Any channel's messages, oldest -> newest. `before` pages further back. */
+export async function listChannelMessages(
+  channel: string,
+  before?: number,
+): Promise<AdminChatMessageView[]> {
+  const qs = before !== undefined ? `?before=${before}` : '';
+  const body = await getJson<{ messages: AdminChatMessageView[] }>(
+    `${adminChannelPath(channel)}${qs}`,
+  );
+  return body.messages ?? [];
+}
+
 /** chatPolicy.PERMANENT_MUTE is Date's max; anything past year 9999 reads as permanent. */
 export function isPermanentMute(until: number): boolean {
   return until >= 8_640_000_000_000_000 || until > Date.UTC(9999, 11, 31, 23, 59, 59);

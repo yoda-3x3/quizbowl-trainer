@@ -1,5 +1,6 @@
 /**
- * The Chat tab: Lobby | Messages | Friends | Requests.
+ * The Chat tab: Lobby | Messages | Friends | Requests. Messages lists DMs and
+ * group chats together (team chat pinned on top) and opens either kind.
  *
  * Signed out it is a single card asking the player to sign in (the same
  * inline SignIn / SignUp that Settings uses). Signed in, every segment reads
@@ -13,12 +14,14 @@ import { openProfile } from '../profile';
 import SignIn from '../screens/SignIn';
 import SignUp from '../screens/SignUp';
 import { useChat, type ChatContextValue } from './ChatProvider';
+import ChatDialog from './ChatDialog';
 import Composer from './Composer';
+import { ConversationList, GroupThreadView, NewGroupSheet } from './Group';
 import MessageList from './MessageList';
 import PeerMenu from './PeerMenu';
-import { Avatar, ThreadList, ThreadView } from './Thread';
+import { Avatar, ThreadView } from './Thread';
 import { gateText } from './format';
-import { lobbyUnread, requestCount } from './state';
+import { conversationRows, groupUnread, lobbyUnread, requestCount } from './state';
 import type { FriendView } from '../../workers/room/chatTypes';
 import './Chat.css';
 
@@ -83,6 +86,7 @@ export function SignedOutCard() {
 function SignedInChat({ chat }: { chat: ChatContextValue }) {
   const [segment, setSegment] = useState<Segment>('lobby');
   const [openDm, setOpenDm] = useState<{ peerId: number | null; username: string } | null>(null);
+  const [openGroup, setOpenGroup] = useState<{ channel: string; name: string } | null>(null);
   const { state, focus, clearFocus } = chat;
 
   // Land where a "Message" / "Open full chat" asked to.
@@ -93,11 +97,18 @@ function SignedInChat({ chat }: { chat: ChatContextValue }) {
     } else if (focus.kind === 'messages') {
       setSegment('messages');
       setOpenDm(null);
+      setOpenGroup(null);
     } else if (focus.kind === 'dm') {
       setSegment('messages');
+      setOpenGroup(null);
       setOpenDm({ peerId: focus.peerId, username: focus.username });
+    } else if (focus.kind === 'group') {
+      setSegment('messages');
+      setOpenDm(null);
+      setOpenGroup({ channel: focus.channel, name: focus.name });
     } else {
       setSegment('messages');
+      setOpenGroup(null);
       setOpenDm({ peerId: null, username: focus.username });
     }
     clearFocus();
@@ -105,7 +116,7 @@ function SignedInChat({ chat }: { chat: ChatContextValue }) {
 
   const requests = requestCount(state);
   const lobbyNew = lobbyUnread(state);
-  const dms = state.me?.unread.dms ?? 0;
+  const dms = (state.me?.unread.dms ?? 0) + groupUnread(state);
   const segments: Array<{ id: Segment; label: string; count?: number; dot?: boolean }> = [
     { id: 'lobby', label: 'Lobby', dot: lobbyNew > 0 && segment !== 'lobby' },
     { id: 'messages', label: 'Messages', dot: dms > 0 },
@@ -125,7 +136,10 @@ function SignedInChat({ chat }: { chat: ChatContextValue }) {
             aria-selected={segment === s.id}
             onClick={() => {
               setSegment(s.id);
-              if (s.id === 'messages') setOpenDm(null);
+              if (s.id === 'messages') {
+                setOpenDm(null);
+                setOpenGroup(null);
+              }
             }}
           >
             {s.label}
@@ -141,7 +155,16 @@ function SignedInChat({ chat }: { chat: ChatContextValue }) {
 
       {segment === 'lobby' ? <LobbyPane chat={chat} /> : null}
       {segment === 'messages' ? (
-        openDm ? (
+        openGroup ? (
+          <Sheet>
+            <GroupThreadView
+              key={openGroup.channel}
+              channel={openGroup.channel}
+              name={openGroup.name}
+              onBack={() => setOpenGroup(null)}
+            />
+          </Sheet>
+        ) : openDm ? (
           <Sheet>
             <ThreadView
               key={openDm.peerId ?? `new:${openDm.username}`}
@@ -152,7 +175,11 @@ function SignedInChat({ chat }: { chat: ChatContextValue }) {
             />
           </Sheet>
         ) : (
-          <MessagesPane chat={chat} onOpen={(peerId, username) => setOpenDm({ peerId, username })} />
+          <MessagesPane
+            chat={chat}
+            onOpen={(peerId, username) => setOpenDm({ peerId, username })}
+            onOpenGroup={(channel, name) => setOpenGroup({ channel, name })}
+          />
         )
       ) : null}
       {segment === 'friends' ? (
@@ -160,6 +187,7 @@ function SignedInChat({ chat }: { chat: ChatContextValue }) {
           chat={chat}
           onMessage={(f) => {
             setSegment('messages');
+            setOpenGroup(null);
             setOpenDm({ peerId: f.userId, username: f.username });
           }}
         />
@@ -218,18 +246,24 @@ export function LobbyPane({ chat, compact = false }: { chat: ChatContextValue; c
 function MessagesPane({
   chat,
   onOpen,
+  onOpenGroup,
 }: {
   chat: ChatContextValue;
   onOpen(peerId: number | null, username: string): void;
+  onOpenGroup(channel: string, name: string): void;
 }) {
   const { state } = chat;
   const [composing, setComposing] = useState(false);
+  const [menu, setMenu] = useState<'none' | 'pick' | 'group'>('none');
   const [to, setTo] = useState('');
 
   useEffect(() => {
     void chat.loadThreads();
+    void chat.loadGroups();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const rows = conversationRows(state.threads, state.groups, state.me);
 
   const start = (e: FormEvent) => {
     e.preventDefault();
@@ -245,7 +279,12 @@ function MessagesPane({
     <Sheet
       title="Messages"
       aside={
-        <Button small variant={composing ? 'ghost' : 'default'} onClick={() => setComposing((v) => !v)}>
+        <Button
+          small
+          variant={composing ? 'ghost' : 'default'}
+          aria-haspopup={composing ? undefined : 'dialog'}
+          onClick={() => (composing ? setComposing(false) : setMenu('pick'))}
+        >
           {composing ? 'Cancel' : 'New message'}
         </Button>
       }
@@ -268,13 +307,48 @@ function MessagesPane({
           </Button>
         </form>
       ) : null}
-      {state.threads === null ? (
+      {state.threads === null && rows.length === 0 ? (
         <p className="tiny muted">Loading…</p>
-      ) : state.threads.length === 0 ? (
+      ) : rows.length === 0 ? (
         <p className="tiny muted">No conversations yet.</p>
       ) : (
-        <ThreadList threads={state.threads} meId={chat.meId} onOpen={(t) => onOpen(t.peerId, t.peerUsername)} />
+        <ConversationList
+          rows={rows}
+          meId={chat.meId}
+          onOpenDm={(t) => onOpen(t.peerId, t.peerUsername)}
+          onOpenGroup={(g) => onOpenGroup(g.channel, g.name)}
+        />
       )}
+      {menu === 'pick' ? (
+        <ChatDialog title="New message" onClose={() => setMenu('none')}>
+          <div className="chat-menu">
+            <Button
+              block
+              onClick={() => {
+                setMenu('none');
+                setComposing(true);
+              }}
+            >
+              Direct message
+            </Button>
+            <Button block onClick={() => setMenu('group')}>
+              New group
+            </Button>
+            <Button block variant="ghost" onClick={() => setMenu('none')}>
+              Cancel
+            </Button>
+          </div>
+        </ChatDialog>
+      ) : null}
+      {menu === 'group' ? (
+        <NewGroupSheet
+          onClose={() => setMenu('none')}
+          onCreated={(g) => {
+            setMenu('none');
+            onOpenGroup(g.channel, g.name);
+          }}
+        />
+      ) : null}
     </Sheet>
   );
 }

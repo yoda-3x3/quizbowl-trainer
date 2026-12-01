@@ -20,22 +20,28 @@ import {
   type ReactNode,
 } from 'react';
 import type { AuthUser } from '../auth';
-import type { DmPolicy, HubEvent, ReportReason } from '../../workers/room/chatTypes';
+import type { DmPolicy, GroupView, HubEvent, ReportReason } from '../../workers/room/chatTypes';
 import { chatApi, ChatApiError, type PeerRef } from './api';
 import { ChatHubClient } from './hub';
 import { chatReducer, initialChatState, type ChatState } from './state';
-import { dmPeer, rejectionText } from './format';
+import { dmPeer, isGroupChannel, rejectionText } from './format';
 
 /** Where "Open full chat" / "Message" should land in the Chat tab. */
 export type ChatFocus =
   | { kind: 'lobby' }
   | { kind: 'dm'; peerId: number; username: string }
   | { kind: 'newDm'; username: string }
+  | { kind: 'group'; channel: string; name: string }
   | { kind: 'messages' };
 
 export interface DmSendResult {
   error: string | null;
   peerId?: number;
+}
+
+export interface GroupCreateResult {
+  error: string | null;
+  group?: GroupView;
 }
 
 export interface ChatContextValue {
@@ -52,10 +58,22 @@ export interface ChatContextValue {
   loadRequests(): Promise<void>;
   loadBlocks(): Promise<void>;
   refreshMe(): Promise<void>;
+  loadGroups(): Promise<void>;
+  /** Group / team detail + messages. A 404 drops the chat from the list. */
+  loadGroup(channel: string, older?: boolean): Promise<void>;
 
   /** Resolve to null on success, or the text to show under the composer. */
   sendLobby(body: string): Promise<string | null>;
   sendDm(to: { peerId: number } | { username: string }, body: string): Promise<DmSendResult>;
+  sendGroup(channel: string, body: string): Promise<string | null>;
+  createGroup(name: string, memberIds: number[]): Promise<GroupCreateResult>;
+  /** Owner actions and leave: resolve to null on success, else the error text. */
+  renameGroup(channel: string, name: string): Promise<string | null>;
+  addGroupMember(channel: string, userId: number): Promise<string | null>;
+  removeGroupMember(channel: string, userId: number): Promise<string | null>;
+  leaveGroup(channel: string): Promise<string | null>;
+  setActiveGroup(channel: string | null): void;
+  markGroupRead(channel: string): void;
 
   markLobbySeen(): void;
   setActivePeer(peerId: number | null): void;
@@ -195,6 +213,38 @@ export function ChatProvider({
     [guard],
   );
 
+  const loadGroups = useCallback(
+    () => guard(chatApi.groups(), (b) => dispatch({ type: 'groups', groups: b.groups })),
+    [guard],
+  );
+  const loadGroup = useCallback((channel: string, older = false) => {
+    const first = stateRef.current.groupMsgs[channel]?.[0]?.id;
+    const beforeId = older ? first : undefined;
+    if (older && !beforeId) return Promise.resolve();
+    const asked = userRef.current;
+    return chatApi.group(channel, beforeId).then(
+      (b) => {
+        if (userRef.current !== asked || asked === null) return;
+        dispatch({ type: 'group', channel, group: b.group, members: b.members, messages: b.messages, older });
+      },
+      (err: unknown) => {
+        if (userRef.current !== asked || asked === null) return;
+        // Not (or no longer) a member: drop it so the view can say so.
+        if (err instanceof ChatApiError && (err.status === 404 || err.status === 403)) {
+          dispatch({ type: 'groupGone', channel });
+        }
+      },
+    );
+  }, []);
+
+  const markGroupRead = useCallback((channel: string) => {
+    const s = stateRef.current;
+    const list = s.groupMsgs[channel];
+    const lastId = list?.[list.length - 1]?.id ?? s.groups?.find((g) => g.channel === channel)?.lastMessage?.id;
+    dispatch({ type: 'groupRead', channel });
+    if (lastId) void chatApi.markGroupRead(channel, lastId).catch(() => {});
+  }, []);
+
   const markRead = useCallback((peerId: number) => {
     const s = stateRef.current;
     const lastId = s.dms[peerId]?.[s.dms[peerId]!.length - 1]?.id ?? s.threads?.find((t) => t.peerId === peerId)?.lastMessage?.id;
@@ -206,6 +256,20 @@ export function ChatProvider({
   const onHubEvent = useCallback(
     (event: HubEvent) => {
       const s = stateRef.current;
+      if (event.t === 'message' && isGroupChannel(event.message.channel)) {
+        const ch = event.message.channel;
+        const known = s.groups?.some((g) => g.channel === ch) ?? false;
+        if (!known) {
+          void loadGroups();
+          void refreshMe();
+        }
+        dispatch({ type: 'hub', event, now: Date.now() });
+        const meId = s.me?.userId ?? userRef.current;
+        if (s.activeGroup === ch && event.message.userId !== meId) {
+          setTimeout(() => markGroupRead(ch), 0);
+        }
+        return;
+      }
       if (event.t === 'message') {
         const meId = s.me?.userId ?? userRef.current;
         const peer = meId !== null ? dmPeer(event.message.channel, meId) : null;
@@ -230,11 +294,15 @@ export function ChatProvider({
       } else if (event.t === 'friends') {
         void loadFriends();
         void loadThreads();
+      } else if (event.t === 'groups') {
+        void loadGroups();
+        void refreshMe();
+        if (s.activeGroup !== null) void loadGroup(s.activeGroup);
       } else if (event.t === 'muted' && (event.until === null || event.until <= Date.now())) {
         void refreshMe();
       }
     },
-    [loadFriends, loadRequests, loadThreads, markRead, refreshMe],
+    [loadFriends, loadGroup, loadGroups, loadRequests, loadThreads, markGroupRead, markRead, refreshMe],
   );
 
   useEffect(() => {
@@ -249,6 +317,7 @@ export function ChatProvider({
     void refreshMe();
     void loadBlocks();
     void loadThreads();
+    void loadGroups();
     void loadRequests();
     void loadLobby();
 
@@ -265,6 +334,8 @@ export function ChatProvider({
         if (s.lobby) void loadLobby();
         if (s.friends) void loadFriends();
         if (s.activePeer !== null) void loadThread(s.activePeer);
+        void loadGroups();
+        if (s.activeGroup !== null) void loadGroup(s.activeGroup);
       },
       onClose: () => setConnected(false),
     });
@@ -273,6 +344,15 @@ export function ChatProvider({
     // The loaders are stable; only the account matters here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
+
+  // Accepting the Terms (gate or composer) changes what ChatMe.canPost says.
+  const tosVersion = user?.tosVersion ?? null;
+  const lastTos = useRef(tosVersion);
+  useEffect(() => {
+    if (lastTos.current === tosVersion) return;
+    lastTos.current = tosVersion;
+    if (userRef.current !== null) void refreshMe();
+  }, [tosVersion, refreshMe]);
 
   useEffect(
     () => () => {
@@ -311,6 +391,65 @@ export function ChatProvider({
     },
     [],
   );
+
+  const sendGroup = useCallback(async (channel: string, body: string) => {
+    const r = await chatApi.sendGroup(channel, body);
+    if (r.ok) {
+      dispatch({ type: 'sent', message: r.message });
+      return null;
+    }
+    return r.rejection ? rejectionText(r.rejection, Date.now()) : r.error;
+  }, []);
+
+  const createGroup = useCallback(
+    async (name: string, memberIds: number[]): Promise<GroupCreateResult> => {
+      try {
+        const r = await chatApi.createGroup(name.trim(), memberIds);
+        void loadGroups();
+        return { error: null, group: r.group };
+      } catch (err) {
+        return { error: errText(err) };
+      }
+    },
+    [loadGroups],
+  );
+
+  /** Runs a group mutation, then refetches that group and the list. */
+  const groupAction = useCallback(
+    async (channel: string, p: () => Promise<unknown>, gone = false): Promise<string | null> => {
+      try {
+        await p();
+      } catch (err) {
+        return errText(err);
+      }
+      if (gone) dispatch({ type: 'groupGone', channel });
+      else void loadGroup(channel);
+      void loadGroups();
+      void refreshMe();
+      return null;
+    },
+    [loadGroup, loadGroups, refreshMe],
+  );
+  const renameGroup = useCallback(
+    (channel: string, name: string) => groupAction(channel, () => chatApi.renameGroup(channel, name.trim())),
+    [groupAction],
+  );
+  const addGroupMember = useCallback(
+    (channel: string, userId: number) => groupAction(channel, () => chatApi.addGroupMember(channel, userId)),
+    [groupAction],
+  );
+  const removeGroupMember = useCallback(
+    (channel: string, userId: number) =>
+      groupAction(channel, () => chatApi.removeGroupMember(channel, userId)),
+    [groupAction],
+  );
+  const leaveGroup = useCallback(
+    (channel: string) => groupAction(channel, () => chatApi.leaveGroup(channel), true),
+    [groupAction],
+  );
+  const setActiveGroup = useCallback((channel: string | null) => {
+    dispatch({ type: 'groupActive', channel });
+  }, []);
 
   const markLobbySeen = useCallback(() => {
     const s = stateRef.current;
@@ -460,8 +599,18 @@ export function ChatProvider({
       loadRequests,
       loadBlocks,
       refreshMe,
+      loadGroups,
+      loadGroup,
       sendLobby,
       sendDm,
+      sendGroup,
+      createGroup,
+      renameGroup,
+      addGroupMember,
+      removeGroupMember,
+      leaveGroup,
+      setActiveGroup,
+      markGroupRead,
       markLobbySeen,
       setActivePeer,
       markRead,
@@ -481,6 +630,16 @@ export function ChatProvider({
       toast,
     }),
     [
+      loadGroups,
+      loadGroup,
+      sendGroup,
+      createGroup,
+      renameGroup,
+      addGroupMember,
+      removeGroupMember,
+      leaveGroup,
+      setActiveGroup,
+      markGroupRead,
       userId,
       state,
       blockedIds,

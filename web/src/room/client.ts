@@ -243,6 +243,11 @@ export class RoomClient {
     this.send({ t: 'chat', body });
   }
 
+  /** My side's team chat in a bracket match room (room:<CODE>:<side>). */
+  teamChat(body: string): void {
+    this.send({ t: 'teamChat', body });
+  }
+
   /** Casual-room host only; the server ignores anyone else. */
   chatLock(lockDuringQuestions: boolean): void {
     this.send({ t: 'chatLock', lockDuringQuestions });

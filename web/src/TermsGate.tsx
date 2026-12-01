@@ -30,6 +30,15 @@ function subscribeDismissed(listener: () => void): () => void {
 
 const readDismissed = (): boolean => dismissedThisLoad;
 
+/**
+ * Re-opens the gate on demand (e.g. chat's "Review & accept" after a send was
+ * refused with reason 'terms'). It still shows only while the signed-in user
+ * has not accepted the current version.
+ */
+export function openTermsGate(): void {
+  setDismissedThisLoad(false);
+}
+
 /** Test hook: forget a "Not now" from an earlier render. */
 export function __resetTermsGate(): void {
   setDismissedThisLoad(false);
@@ -58,7 +67,7 @@ export function useTermsGatePending(): boolean {
 export default function TermsGate() {
   const auth = useAuth();
   const onTermsPage = useTermsRoute();
-  const [dismissed, setDismissed] = useState(dismissedThisLoad);
+  const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed, readDismissed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,7 +76,6 @@ export default function TermsGate() {
 
   const notNow = () => {
     setDismissedThisLoad(true);
-    setDismissed(true);
   };
 
   const agree = async () => {

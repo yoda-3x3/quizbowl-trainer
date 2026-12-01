@@ -2,7 +2,8 @@
  * Floating chat bubble, bottom-right above the tab bar. Hidden signed out,
  * on the Chat tab itself, and while a live question is being read or
  * answered (see liveQuestion.ts). Tapping it opens a mini-drawer: Lobby or
- * the five most recent DMs, with "Open full chat" switching tabs.
+ * the five most recent conversations (DMs and group chats, team chat pinned),
+ * with "Open full chat" switching tabs.
  */
 
 import { useState } from 'react';
@@ -11,8 +12,9 @@ import ChatDialog from './ChatDialog';
 import { LobbyPane } from './ChatScreen';
 import { useChat } from './ChatProvider';
 import { useLiveQuestion } from './liveQuestion';
-import { ThreadList, ThreadView } from './Thread';
-import { badgeCount, lobbyUnread } from './state';
+import { ConversationList, GroupThreadView } from './Group';
+import { ThreadView } from './Thread';
+import { badgeCount, conversationRows, groupUnread, lobbyUnread } from './state';
 import './Chat.css';
 
 type DrawerTab = 'lobby' | 'dms';
@@ -52,10 +54,12 @@ function ChatDrawer({ onClose }: { onClose(): void }) {
   const chat = useChat();
   const [tab, setTab] = useState<DrawerTab>('lobby');
   const [thread, setThread] = useState<{ peerId: number; username: string } | null>(null);
+  const [group, setGroup] = useState<{ channel: string; name: string } | null>(null);
   if (!chat) return null;
   const { state } = chat;
   const lobbyNew = lobbyUnread(state);
-  const dms = state.me?.unread.dms ?? 0;
+  const dms = (state.me?.unread.dms ?? 0) + groupUnread(state);
+  const rows = conversationRows(state.threads, state.groups, state.me);
 
   return (
     <ChatDialog
@@ -88,6 +92,7 @@ function ChatDrawer({ onClose }: { onClose(): void }) {
           onClick={() => {
             setTab('dms');
             setThread(null);
+            setGroup(null);
           }}
         >
           DMs
@@ -98,7 +103,15 @@ function ChatDrawer({ onClose }: { onClose(): void }) {
       <div className="chat-drawer__body">
         {tab === 'lobby' ? <LobbyPane chat={chat} compact /> : null}
         {tab === 'dms' ? (
-          thread ? (
+          group ? (
+            <GroupThreadView
+              key={group.channel}
+              channel={group.channel}
+              name={group.name}
+              compact
+              onBack={() => setGroup(null)}
+            />
+          ) : thread ? (
             <ThreadView
               key={thread.peerId}
               peerId={thread.peerId}
@@ -106,16 +119,17 @@ function ChatDrawer({ onClose }: { onClose(): void }) {
               compact
               onBack={() => setThread(null)}
             />
-          ) : state.threads === null ? (
+          ) : state.threads === null && rows.length === 0 ? (
             <p className="tiny muted">Loading…</p>
-          ) : state.threads.length === 0 ? (
+          ) : rows.length === 0 ? (
             <p className="tiny muted">No conversations yet.</p>
           ) : (
-            <ThreadList
-              threads={state.threads}
+            <ConversationList
+              rows={rows}
               meId={chat.meId}
               limit={5}
-              onOpen={(t) => setThread({ peerId: t.peerId, username: t.peerUsername })}
+              onOpenDm={(t) => setThread({ peerId: t.peerId, username: t.peerUsername })}
+              onOpenGroup={(g) => setGroup({ channel: g.channel, name: g.name })}
             />
           )
         ) : null}
@@ -129,9 +143,11 @@ function ChatDrawer({ onClose }: { onClose(): void }) {
           chat.openChat(
             tab === 'lobby'
               ? { kind: 'lobby' }
-              : thread
-                ? { kind: 'dm', peerId: thread.peerId, username: thread.username }
-                : { kind: 'messages' },
+              : group
+                ? { kind: 'group', channel: group.channel, name: group.name }
+                : thread
+                  ? { kind: 'dm', peerId: thread.peerId, username: thread.username }
+                  : { kind: 'messages' },
           );
         }}
       >
