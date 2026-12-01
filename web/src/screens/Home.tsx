@@ -21,6 +21,7 @@ import { useInstallState } from '../install';
 import InstallButton from '../InstallButton';
 import { useShortcuts } from '../shortcuts';
 import { starredCount } from '../data/starred';
+import ResearchSection from '../research/ResearchSection';
 
 /**
  * Every practice destination. The bottom bar stays at four tabs, so the extra
@@ -33,7 +34,8 @@ export type PracticeMode =
   | 'ear'
   | 'vision'
   | 'import'
-  | 'oac';
+  | 'oac'
+  | 'research';
 
 interface ModeCard {
   mode: PracticeMode;
@@ -231,6 +233,8 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
             </button>
           ))}
         </div>
+
+        <ResearchSection onOpen={() => onStart('research')} />
 
         <Sheet
           title="Your numbers"

@@ -1,0 +1,52 @@
+{
+ "frequencyList": [
+  {
+   "_id": "pablo neruda",
+   "count": 96,
+   "answer": "Pablo Neruda",
+   "answer_normalized": "pablo neruda"
+  },
+  {
+   "_id": "jorge luis borges",
+   "count": 88,
+   "answer": "Jorge Luis Borges",
+   "answer_normalized": "jorge luis borges"
+  },
+  {
+   "_id": "emily dickinson",
+   "count": 87,
+   "answer": "Emily Dickinson",
+   "answer_normalized": "emily dickinson"
+  },
+  {
+   "_id": "franz kafka",
+   "count": 84,
+   "answer": "Franz Kafka",
+   "answer_normalized": "franz kafka"
+  },
+  {
+   "_id": "edgar allan poe",
+   "count": 81,
+   "answer": "Edgar Allan Poe",
+   "answer_normalized": "edgar allan poe"
+  },
+  {
+   "_id": "sylvia plath",
+   "count": 77,
+   "answer": "Sylvia Plath",
+   "answer_normalized": "sylvia plath"
+  },
+  {
+   "_id": "mexico",
+   "count": 70,
+   "answer": "Mexico",
+   "answer_normalized": "mexico"
+  },
+  {
+   "_id": "robert frost",
+   "count": 69,
+   "answer": "Robert Frost",
+   "answer_normalized": "robert frost"
+  }
+ ]
+}
