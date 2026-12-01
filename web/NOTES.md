@@ -402,3 +402,18 @@ The first account on a fresh DB becomes admin. New accounts can't post in the lo
 **In-match team channel** (`room:<CODE>:<side>`): in bracket matches, a Room | Team toggle (shown when your side has 2+ players) sends `{t:'teamChat'}` only to your side's sockets. It's closed while a question is read, same as room chat.
 
 **Terms gate:** every post on every surface, and every friend request, needs `users.tos_version === TOS_VERSION`. Otherwise it's refused with reason `terms` ("Accept the updated Terms of Service to chat."), and the composer offers "Review & accept". Bots are exempt.
+
+## SEO
+
+- **One config:** `seo.config.ts` holds `SITE_ORIGIN`, the OG image details and the static page list (slug, title, description, footer label). The `qb-seo-pages` plugin in `vite.config.ts` fills `%SITE_ORIGIN%` and the `<noscript>` page links in `index.html`, renders `seo/layout.html` + `seo/pages/<slug>.html` (styled by `seo/site.css`) into `dist/<slug>.html`, and writes `dist/sitemap.xml` (lastmod = build date) and `dist/robots.txt`. Cloudflare Pages serves `dist/<slug>.html` at the clean URL `/<slug>`. `npm run dev` serves the same pages at `/<slug>`.
+- **Build checks:** a page whose description is over 160 characters, that has more or fewer than one `<h1>`, or whose layout uses an unknown `{{placeholder}}` fails the build.
+- **Service worker:** the page slugs are injected into `sw.js` at build, so navigations to those paths (and to files such as `/robots.txt`) go network-first to the real document, then the cache, then the app shell. Adding a page to `SEO_PAGES` keeps the worker in step.
+- **Adding a page:** add an entry to `SEO_PAGES`, write `seo/pages/<slug>.html` (one `<h1>`, plain HTML, no scripts), rebuild. Copy rules: describe only what the app really does; no mention of computer opponents, no player counts or popularity claims, no testimonials, no email addresses.
+- **Changing the domain:** edit `SITE_ORIGIN` (no trailing slash) and rebuild/redeploy. Canonicals, `og:url`, JSON-LD, the sitemap and `robots.txt` all follow. Nothing else hard-codes the origin, and the OG image carries no domain.
+- **OG image:** `python scripts/make-og-image.py` (from `web/`, needs Pillow) rewrites `public/og-image.png` (1200x630) from the palette and `public/icons/icon-512.png`. It tries Century Gothic / Futura / Questrial and Lora / Georgia, then common Linux fonts, then Pillow's built-in font. Commit the regenerated PNG.
+- **Search Console (owner steps):**
+  1. In Google Search Console, add a **URL-prefix** property for the live origin (`https://qb-trainer.pages.dev/`). A `*.pages.dev` host cannot take a DNS (Domain) property, so verify with the **HTML tag** method: add the `<meta name="google-site-verification" ...>` tag to the `<head>` of `index.html`, deploy, then click Verify. (On a custom domain, a Domain property with a DNS TXT record is better.)
+  2. Sitemaps → submit `sitemap.xml`.
+  3. URL Inspection → request indexing for `/` and the five pages.
+  4. Optionally do the same in Bing Webmaster Tools (it can import the property from Search Console).
+  5. After moving to a new domain, add a property for it, resubmit the sitemap, and keep the old origin redirecting to the new one.
