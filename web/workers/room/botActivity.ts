@@ -1,6 +1,6 @@
 /**
  * Background bot activity: every cron tick (see wrangler.toml `[triggers]`
- * and index.ts `scheduled`), a handful of bots play simulated rated matches
+ * and index.ts `scheduled`), 20 bots play simulated rated matches
  * against bots near their rating, so the leaderboard keeps moving between
  * real games.
  *
@@ -13,7 +13,8 @@
 import { BOT_ROSTER } from './botRoster';
 import type { BotAccount } from './botStore';
 
-export const BOT_MATCHES_PER_TICK = 4;
+/** 10 matches = 20 distinct bots whose ELO moves on every 10-minute tick. */
+export const BOT_MATCHES_PER_TICK = 10;
 /** Opponents are drawn from this many bots nearest in current rating. */
 const NEIGHBOURHOOD = 10;
 

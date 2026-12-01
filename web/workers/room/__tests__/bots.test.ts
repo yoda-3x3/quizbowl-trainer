@@ -16,7 +16,7 @@ import {
 } from '../engine';
 import { BOT_ANSWER_DELAY_MAX_MS, botAnswer, levelForElo, planBuzz, seededRandom } from '../bots';
 import { BOT_ROSTER } from '../botRoster';
-import { simulateBotMatches } from '../botActivity';
+import { BOT_MATCHES_PER_TICK, simulateBotMatches } from '../botActivity';
 import { BOT_CEILING_MARGIN, botCeilingPlan, pickBotNear } from '../botStore';
 import { buildSchedule } from '../../../src/engine/pacing';
 
@@ -185,6 +185,13 @@ describe('bot activity', () => {
     expect(results).toHaveLength(4);
     const ids = results.flatMap((r) => [r.winnerId, r.loserId]);
     expect(new Set(ids).size).toBe(8);
+  });
+
+  it('moves 20 distinct bots per tick by default', () => {
+    const results = simulateBotMatches(bots, seededRandom(7));
+    expect(results).toHaveLength(BOT_MATCHES_PER_TICK);
+    const ids = results.flatMap((r) => [r.winnerId, r.loserId]);
+    expect(new Set(ids).size).toBe(20);
   });
 
   it('favours the truly stronger bot', () => {
