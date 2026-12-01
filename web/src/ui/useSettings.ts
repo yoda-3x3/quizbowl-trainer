@@ -86,7 +86,11 @@ export interface Settings {
   /** Show the backdrop your rank has unlocked instead of the theme's
    *  painting. The theme's palette and fonts stay either way. */
   rankBackdrop: boolean;
+  /** How achievements are drawn on profiles: symbols, or kanji-style glyphs (百 千 萬). */
+  achievementGlyphs: AchievementGlyphs;
 }
+
+export type AchievementGlyphs = 'icons' | 'kanji';
 
 export const WPM_RANGE = { min: 60, max: 300 } as const;
 export const POST_BUZZ_RANGE = { min: 1, max: 15 } as const;
@@ -103,6 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceRead: false,
   voiceAnswer: false,
   rankBackdrop: true,
+  achievementGlyphs: 'icons',
 };
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -170,6 +175,7 @@ export function normalizeSettings(raw: unknown): Settings {
     voiceRead: r.voiceRead === true,
     voiceAnswer: r.voiceAnswer === true,
     rankBackdrop: r.rankBackdrop !== false,
+    achievementGlyphs: r.achievementGlyphs === 'kanji' ? 'kanji' : 'icons',
   };
 }
 

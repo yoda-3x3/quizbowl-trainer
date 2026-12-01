@@ -35,6 +35,10 @@ import { requireUser, type AuthStore, type RequestContext } from './auth';
 import { ratingOrDefault, toRankInfo, type RatingStore } from './ratings';
 import { CATEGORIES, type Category } from '../../src/types';
 import type { TeamRef } from './chatTypes';
+import { publicAchievements, type EarnedAchievement } from './achievements';
+
+/** Resolves an account's earned achievements (userData.ts `resolveAchievements`). */
+export type AchievementResolver = (userId: number) => Promise<EarnedAchievement[]>;
 
 // ---------------------------------------------------------------------------
 // Thresholds and tag catalogue
@@ -594,7 +598,8 @@ export const PROFILE_RECENT_MATCHES = 10;
 /**
  * Public profile. Exposes ONLY: id, nickname (username), join date, team, ELO/rank
  * with wins/losses, tags, per-category aggregates and recent activity
- * (category + outcome, never answer or question text). No role, no ban
+ * (category + outcome, never answer or question text) and earned public
+ * (match-result) achievements. No role, no ban
  * state, no session or credential data. Banned users 404.
  */
 async function handleProfile(
@@ -603,11 +608,12 @@ async function handleProfile(
   store: ProfileStore,
   ctx: RequestContext,
   userId: number,
+  achievementsOf?: AchievementResolver,
 ): Promise<Response> {
   const user = await authStore.findUserById(userId);
   if (!user || user.bannedAt != null) return json({ error: 'user not found' }, 404);
 
-  const [rating, top, stats, contenders, recent, matches, team] = await Promise.all([
+  const [rating, top, stats, contenders, recent, matches, team, achievements] = await Promise.all([
     ratingOrDefault(ratingStore, userId, ctx.now),
     ratingStore.listTop(1),
     store.categoryStats(userId),
@@ -615,6 +621,12 @@ async function handleProfile(
     store.recentAttempts(userId, PROFILE_RECENT_ATTEMPTS),
     store.recentMatches(userId, PROFILE_RECENT_MATCHES),
     store.teamOf ? store.teamOf(userId) : Promise.resolve(null),
+    // Same rule and the same public filter for every account (match-result
+    // achievements only; practice-stat ones are owner-only via
+    // /api/me/achievements). A failure just shows none.
+    achievementsOf
+      ? achievementsOf(userId).then(publicAchievements).catch(() => [])
+      : Promise.resolve([]),
   ]);
   const isTop = top.length > 0 && top[0]?.userId === userId;
   const info = toRankInfo(rating.elo, isTop);
@@ -655,6 +667,7 @@ async function handleProfile(
       categories,
       recent_attempts: recent,
       recent_matches: matches,
+      achievements,
       // Stable public URL for this profile, for links from elsewhere (a
       // future forum, shared links). The SPA resolves it in App.tsx.
       url: `/#/u/${user.id}`,
@@ -672,6 +685,7 @@ export async function handleProfiles(
   ratingStore: RatingStore,
   store: ProfileStore,
   ctx: RequestContext,
+  achievementsOf?: AchievementResolver,
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
 
@@ -690,7 +704,7 @@ export async function handleProfiles(
     if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
     const id = parseId(m[1] ?? '');
     if (id === null) return json({ error: 'user not found' }, 404);
-    return handleProfile(authStore, ratingStore, store, ctx, id);
+    return handleProfile(authStore, ratingStore, store, ctx, id, achievementsOf);
   }
 
   return null;

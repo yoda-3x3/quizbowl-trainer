@@ -8,7 +8,7 @@
  * guarded again on the server, so this client-side gate is a UX affordance,
  * not the security boundary.
  *
- * The screen hosts its sub-sections — Users, Rooms, Packets, Protests, Chat, Teams, Inbox — in a
+ * The screen hosts its sub-sections — Users, Rooms, Packets, Protests, Chat, Teams, Inbox, Analytics — in a
  * local tab row, picked small on purpose so the admin can scan at a glance
  * without leaving the dashboard.
  */
@@ -23,9 +23,10 @@ import AdminProtests from './admin/Protests';
 import AdminInbox from './admin/Inbox';
 import AdminChat from './admin/Chat';
 import AdminTeams from './admin/Teams';
+import AdminAnalytics from './admin/Analytics';
 import '../admin.css';
 
-export type AdminTab = 'users' | 'rooms' | 'packets' | 'protests' | 'chat' | 'teams' | 'inbox';
+export type AdminTab = 'users' | 'rooms' | 'packets' | 'protests' | 'chat' | 'teams' | 'inbox' | 'analytics';
 
 const TABS: Array<{ id: AdminTab; label: string }> = [
   { id: 'users', label: 'Users' },
@@ -35,6 +36,7 @@ const TABS: Array<{ id: AdminTab; label: string }> = [
   { id: 'chat', label: 'Chat' },
   { id: 'teams', label: 'Teams' },
   { id: 'inbox', label: 'Inbox' },
+  { id: 'analytics', label: 'Analytics' },
 ];
 
 export interface AdminProps {
@@ -105,6 +107,7 @@ export default function Admin({ onExit }: AdminProps) {
             {tab === 'chat' ? <AdminChat /> : null}
             {tab === 'teams' ? <AdminTeams /> : null}
             {tab === 'inbox' ? <AdminInbox /> : null}
+            {tab === 'analytics' ? <AdminAnalytics /> : null}
           </div>
         )}
       </div>

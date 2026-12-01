@@ -7,13 +7,18 @@
  * NOTES.md) can link a post author straight here.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Button, PillRow, Sheet, StatPill, pct } from '../ui';
 import { useAuth } from '../auth';
 import RankBadge from '../RankBadge';
 import { PlayerName, TagChips } from '../TagChips';
 import { fetchProfile, profileUrl, syncAttempts, type PublicProfile } from '../profile';
 import { teamOf } from '../teams';
+import { PROFILE_IDS } from '../layout/cards';
+import { useLayout, visibleCards } from '../layout/layout';
+import AchievementsSheet from '../learn/components/Achievements';
+import ProfileTrackers from '../learn/components/ProfileTrackers';
+import PracticeSet, { type PracticeSetSpec } from '../learn/components/PracticeSet';
 import './Profile.css';
 
 function ago(at: number, now: number): string {
@@ -36,10 +41,15 @@ const MODE_LABEL: Record<string, string> = {
 export default function Profile({ userId, onExit }: { userId: number; onExit(): void }) {
   const auth = useAuth();
   const isMe = auth.user?.id === userId;
+  // Your own profile follows the card layout you set in Settings; everyone
+  // else's (and yours as others see it) keeps the default order.
+  const layout = useLayout('profile');
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  // A practice set launched from Gap Finder plays in place of the profile.
+  const [practice, setPractice] = useState<PracticeSetSpec | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -80,6 +90,10 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
 
   const now = Date.now();
 
+  if (practice && isMe) {
+    return <PracticeSet spec={practice} onExit={() => setPractice(null)} />;
+  }
+
   return (
     <>
       <header className="topbar">
@@ -105,102 +119,113 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
           </Sheet>
         ) : (
           <>
-            <ProfileHead profile={profile} />
-
-            <Sheet
-              title="By category"
-              aside={
-                isMe ? (
-                  <Button variant="ghost" small disabled={busy} onClick={() => void syncNow()}>
-                    {busy ? 'Syncing' : 'Sync now'}
-                  </Button>
-                ) : undefined
-              }
-            >
-              <PillRow>
-                <StatPill label="Heard" value={profile.totals.heard} />
-                <StatPill label="Accuracy" value={pct(profile.totals.accuracy)} tone="good" />
-                <StatPill
-                  label="Power rate"
-                  value={pct(profile.totals.power_rate)}
-                  tone="gold"
-                  title="Powers per tossup heard"
-                />
-              </PillRow>
-              {profile.categories.length === 0 ? (
-                <p className="tiny muted">
-                  {isMe
-                    ? 'No synced practice yet. Play some tossups while signed in and your stats appear here.'
-                    : 'No category stats yet.'}
-                </p>
-              ) : (
-                <table className="profile__table">
-                  <thead>
-                    <tr>
-                      <th>Category</th>
-                      <th title="Questions heard (tossups + bonus parts)">Heard</th>
-                      <th>Accuracy</th>
-                      <th title="Powers per tossup heard">Power</th>
-                      <th title="Average share of the question read at a correct buzz; lower is earlier">Buzz</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {profile.categories.map((c) => (
-                      <tr key={c.category}>
-                        <td className="profile__cat">{c.category}</td>
-                        <td>{c.heard}</td>
-                        <td>
-                          <span className="profile__bar" style={{ '--v': c.accuracy } as React.CSSProperties}>
-                            {pct(c.accuracy)}
-                          </span>
-                        </td>
-                        <td>{c.tossups > 0 ? pct(c.power_rate) : '–'}</td>
-                        <td>{c.avg_buzz === null ? '–' : pct(c.avg_buzz)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              <p className="tiny muted profile__rule">
-                Tags need 20+ questions in a category and 60% accuracy or a 20% power rate.
-                Philosopher needs both Fine Arts and Philosophy. #1 goes to the single best
-                accuracy + power rate in each category.
-              </p>
-            </Sheet>
-
-            <Sheet title="Recent activity">
-              {profile.recent_matches.length > 0 ? (
-                <ul className="profile__list">
-                  {profile.recent_matches.map((m) => (
-                    <li key={`m${m.id}`}>
-                      <span className={m.won ? 'profile__won' : 'profile__lost'}>{m.won ? 'Won' : 'Lost'}</span>{' '}
-                      {m.rated ? 'rated' : 'private'} match vs{' '}
-                      <PlayerName name={m.opponent || 'unknown'} userId={m.opponent_id} />
-                      <span className="tiny muted"> · {ago(m.finished_at, now)}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {profile.recent_attempts.length === 0 ? (
-                <p className="tiny muted">Nothing yet.</p>
-              ) : (
-                <ul className="profile__list profile__list--attempts">
-                  {profile.recent_attempts.map((a, i) => (
-                    <li key={`a${a.at}-${i}`}>
-                      <span
-                        className={
-                          a.powered ? 'profile__power' : a.correct ? 'profile__won' : a.neg ? 'profile__lost' : 'muted'
-                        }
-                      >
-                        {a.powered ? 'Power' : a.correct ? 'Correct' : a.neg ? 'Neg' : 'Missed'}
-                      </span>{' '}
-                      {MODE_LABEL[a.mode] ?? a.mode} · {a.category}
-                      <span className="tiny muted"> · {ago(a.at, now)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Sheet>
+            {(isMe ? visibleCards(PROFILE_IDS, layout) : PROFILE_IDS).map((id) => (
+              <Fragment key={id}>
+                {id === 'head' ? (
+                  <ProfileHead profile={profile} />
+                ) : id === 'achievements' ? (
+                  <AchievementsSheet earned={profile.achievements ?? []} isMe={isMe} />
+                ) : id === 'trackers' ? (
+                  // Private trackers: the owner's own device log, never shown to others.
+                  isMe ? <ProfileTrackers onPlay={setPractice} /> : null
+                ) : id === 'categories' ? (
+                  <Sheet
+                    title="By category"
+                    aside={
+                      isMe ? (
+                        <Button variant="ghost" small disabled={busy} onClick={() => void syncNow()}>
+                          {busy ? 'Syncing' : 'Sync now'}
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    <PillRow>
+                      <StatPill label="Heard" value={profile.totals.heard} />
+                      <StatPill label="Accuracy" value={pct(profile.totals.accuracy)} tone="good" />
+                      <StatPill
+                        label="Power rate"
+                        value={pct(profile.totals.power_rate)}
+                        tone="gold"
+                        title="Powers per tossup heard"
+                      />
+                    </PillRow>
+                    {profile.categories.length === 0 ? (
+                      <p className="tiny muted">
+                        {isMe
+                          ? 'No synced practice yet. Play some tossups while signed in and your stats appear here.'
+                          : 'No category stats yet.'}
+                      </p>
+                    ) : (
+                      <table className="profile__table">
+                        <thead>
+                          <tr>
+                            <th>Category</th>
+                            <th title="Questions heard (tossups + bonus parts)">Heard</th>
+                            <th>Accuracy</th>
+                            <th title="Powers per tossup heard">Power</th>
+                            <th title="Average share of the question read at a correct buzz; lower is earlier">Buzz</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {profile.categories.map((c) => (
+                            <tr key={c.category}>
+                              <td className="profile__cat">{c.category}</td>
+                              <td>{c.heard}</td>
+                              <td>
+                                <span className="profile__bar" style={{ '--v': c.accuracy } as React.CSSProperties}>
+                                  {pct(c.accuracy)}
+                                </span>
+                              </td>
+                              <td>{c.tossups > 0 ? pct(c.power_rate) : '–'}</td>
+                              <td>{c.avg_buzz === null ? '–' : pct(c.avg_buzz)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    <p className="tiny muted profile__rule">
+                      Tags need 20+ questions in a category and 60% accuracy or a 20% power rate.
+                      Philosopher needs both Fine Arts and Philosophy. #1 goes to the single best
+                      accuracy + power rate in each category.
+                    </p>
+                  </Sheet>
+                ) : (
+                  <Sheet title="Recent activity">
+                    {profile.recent_matches.length > 0 ? (
+                      <ul className="profile__list">
+                        {profile.recent_matches.map((m) => (
+                          <li key={`m${m.id}`}>
+                            <span className={m.won ? 'profile__won' : 'profile__lost'}>{m.won ? 'Won' : 'Lost'}</span>{' '}
+                            {m.rated ? 'rated' : 'private'} match vs{' '}
+                            <PlayerName name={m.opponent || 'unknown'} userId={m.opponent_id} />
+                            <span className="tiny muted"> · {ago(m.finished_at, now)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {profile.recent_attempts.length === 0 ? (
+                      <p className="tiny muted">Nothing yet.</p>
+                    ) : (
+                      <ul className="profile__list profile__list--attempts">
+                        {profile.recent_attempts.map((a, i) => (
+                          <li key={`a${a.at}-${i}`}>
+                            <span
+                              className={
+                                a.powered ? 'profile__power' : a.correct ? 'profile__won' : a.neg ? 'profile__lost' : 'muted'
+                              }
+                            >
+                              {a.powered ? 'Power' : a.correct ? 'Correct' : a.neg ? 'Neg' : 'Missed'}
+                            </span>{' '}
+                            {MODE_LABEL[a.mode] ?? a.mode} · {a.category}
+                            <span className="tiny muted"> · {ago(a.at, now)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Sheet>
+                )}
+              </Fragment>
+            ))}
           </>
         )}
       </div>

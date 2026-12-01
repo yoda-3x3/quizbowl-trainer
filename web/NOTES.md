@@ -417,3 +417,57 @@ The first account on a fresh DB becomes admin. New accounts can't post in the lo
   3. URL Inspection → request indexing for `/` and the five pages.
   4. Optionally do the same in Bing Webmaster Tools (it can import the property from Search Console).
   5. After moving to a new domain, add a property for it, resubmit the sitemap, and keep the old origin redirecting to the new one.
+
+## Analytics
+
+**Admin → Analytics tab** (`src/screens/admin/Analytics.tsx`, `GET /api/admin/analytics?days=7|30|90&bots=0|1[&fresh=1]` in `workers/room/analytics.ts`, admin-only). It's computed from D1 tables that already exist. No new event log. Day buckets are UTC days. Humans only by default (`users.role != 'bot'`). "Include bots" sends `bots=1`.
+
+- **Users & growth:** total accounts; sign-ups per day; DAU and WAU (trailing 7 days); D1/D7 retention; Terms acceptance; team requests.
+  - "Active" means any of these that day: a practice attempt (`stat_attempts.at`), a chat message, a Quick Play match, or a tournament attempt.
+  - D1/D7 retention: of accounts that signed up in the range at least N days ago, the share active exactly N UTC days after their sign-up day.
+  - Terms acceptance: current vs outdated vs never, plus accepted in range.
+  - Team requests: `teams.requested_by` set, created in range, by status, plus pending now.
+- **Play activity:** tossups answered per day; accuracy, power and neg rates; average buzz depth on correct buzzes (`buzz_permille`); top 10 categories; Quick Play matches per day; rooms opened per day; tournament (bracket) matches finished per day.
+  - A match counts as human when at least one entrant is human.
+- **Chat & safety:** messages per day by surface (lobby, room, dm, group, team); reports opened and resolved per day; resolution mix; open reports now; muted now.
+- **Not measured** (listed in the tab too):
+  - Page views and visitors: these come from Cloudflare Web Analytics, below.
+  - Guest activity: guests upload nothing.
+  - Mutes over time: only the current `chat_muted_until` is stored, so muted-by-report resolutions are counted instead.
+  - Rooms by human/bot: `live_rooms` has no owner, so that series ignores the toggle and includes match rooms.
+  - Session length.
+
+**Speed:**
+- All ~17 queries go in one `db.batch([...])` round trip. Each one filters an indexed timestamp range and groups by day in SQL. Migration `0019_analytics_indexes.sql` adds those indexes. 0017/0018 belong to other branches.
+- The finished JSON is cached in `caches.default` under a synthetic key per (days, bots) for 5 minutes. The response header `X-Analytics-Cache: hit|miss` says which. The admin check runs before the cache lookup.
+- Refresh sends `fresh=1`, which recomputes and overwrites the cache.
+- The client paints skeleton tiles at once and keeps the last result per (range, bots) in memory, so switching 7/30/90 back and forth needs no new request.
+
+**Cloudflare Web Analytics (page views):**
+- `vite.config.ts` (`cfBeacon`) adds Cloudflare's beacon `<script>` to `index.html` only when the build-time env var `VITE_CF_BEACON_TOKEN` is set. With no token there's no script, so local dev loads no tracker. This beacon is the only third-party analytics allowed.
+- To get the token:
+  1. In the Cloudflare dashboard, go to **Analytics & Logs → Web Analytics → Add a site**.
+  2. Enter the Pages hostname. Choose the manual JS snippet, not automatic setup, so the beacon isn't injected twice.
+  3. Copy the `token` value from the snippet's `data-cf-beacon='{"token": "..."}'`.
+  4. In the Pages project, go to **Settings → Environment variables (Production)** and add `VITE_CF_BEACON_TOKEN=<token>`.
+  5. Redeploy. The token is public by design (it ships in the page), so it isn't a secret.
+- The tab's "Page views (Cloudflare)" card links to `https://dash.cloudflare.com/?to=/:account/web-analytics`.
+
+## Learn tools, account sync and achievements (PR 1, feat/pr1-learn)
+
+**Account sync.** Migration `0017_user_data.sql` adds `user_data(user_id, kind, key, value JSON, updated_at)` and `achievements(user_id, achievement_id, unlocked_at)`. `workers/room/userData.ts` serves `GET/POST /api/me/data/:kind` (list / batch upsert) and `PUT/DELETE /api/me/data/:kind/:key`, signed-in only. Kinds are an allowlist with caps (`KIND_LIMITS`: notes, folders, flashcards, plan, prep; items per kind, bytes per item, bytes per kind). Writes are last-write-wins on the client's `updatedAt` (clamped to the server clock). The client store `src/userData.ts` keeps everything in guarded localStorage; signed-in writes are mirrored to the server; on sign-in guest data is uploaded and both sides are merged LWW (deletes are kept as tombstones until the server has them); on sign-out the device copy is cleared. Rows are private to the owner and never shown to anyone else, so `chatFilter` does not apply.
+
+**Learn tab → Study tools** (`src/learn/tools/`, pure logic in `src/learn/{clues,flashcards,notes,plans}.ts`): Missed Clues (neg = the clue being read at the buzz; late correct buzz = the clue before the one that got it; miss = the last clue before the giveaway), Flashcards (Leitner boxes; sources: missed clues, starred, folders; starred/folder cards move to harder clues as they climb), Answer Notes (keyed by the main answer; shown under the answer in the tossup reveal), Question Folders (save from the tossup reveal, play a folder), Weekly Plan (Monday-UTC weeks), Tournament Prep (date + level → daily set weighted by standard packet share × miss rate). Sets play through `PracticeSet`, which drives `Tossup` via `TossupSource`. The only change to `Tossup.tsx` is mounting `RevealExtras` once a tossup resolves.
+
+**Own profile trackers** (`src/learn/trackers.ts`, `ProfileTrackers.tsx`): Neg Check, Buzz Tracker and Gap Finder read this device's attempt log only and render only when you view your own profile. Gap Finder uses packets imported through Practice → Import (the shared `/api/packets` store).
+
+**Achievements** (`workers/room/achievements.ts`): one pure rule over server-side stats (heard, correct, powers, best day streak from `stat_attempts`, categories played/strong, rated wins, Quick Play wins). It runs identically for every account, bots included, with no role check. First-unlock times are written to the `achievements` table on read. **Visibility:** `GET /api/profile/:id` (and the Profile screen for anyone else's profile) returns only the public achievements, `PUBLIC_ACHIEVEMENTS` = those built on match results (`ratedWins`, `quickPlayWins`), whose inputs every account has on equal terms. Practice-stat achievements (heard, correct, powers, streak, categories) come from synced `stat_attempts`, which bots never write, so showing them publicly would make bots detectable; they appear only on your own profile, via `GET /api/me/achievements` (signed-in owner). Same filter (`publicAchievements`) for every account, no role check. When adding an achievement, put it in `PUBLIC_ACHIEVEMENT_STATS` only if every account, bots included, can earn it the same way. Settings → Theme has the "Achievement style" choice: icons or kanji-style glyphs (百 千 萬 …).
+
+## Play & cosmetics (AI Rival, Challenge, Moderator, Cosmetics, Layout)
+
+- **AI Rival** (`src/rival/`, Practice home): a practice AI (personas Pilot / Spark / Sage, always labelled AI) that hears the same tossup. It reuses the bot skill model through `planBuzzWith` in `workers/room/bots.ts`, with a profile built from *your* form: chance of knowing = your recent accuracy plus a small edge, buzz point = your typical correct-buzz depth minus a small lead (`model.ts`; recent rounds weigh most, your overall practice log seeds it). Round rules (first buzz, -5 for a neg mid-question, the other side hears the rest, 10/0 at the end) are a pure reducer in `match.ts`. Not an account: no ratings, leaderboard, Quick Play or bot roster names. Scores stay in localStorage (`qbt.rival.v1`); rival rounds are not written to the attempt log.
+- **Challenge** (`src/challenge/`, `workers/room/challenges.ts` + `challengeCore.ts`, migration `0018_challenges_layout.sql`): play 3/5/10 tossups through the normal Tossup screen, send the same snapshot to an accepted friend, they play it, and both see a per-tossup comparison (more points wins a tossup; equal points go to the earlier buzz). Signed in, friends only, current Terms required to send (same `terms` refusal as chat), max 20 sends per 24 h. Set text goes through `chatFilter` in chunks (swears masked, blocked terms refuse the set). Results are numbers only, and the other side's results stay hidden until you have played. Nothing reads `users.role`; `challenges.test.ts` checks that a bot friend and a silent human friend produce identical sender responses. The hub sends `{t:'challenges'}`; ChatProvider re-broadcasts it as the window event `qbt:challenges`, which refreshes the "your turn" badge on the Practice card.
+- **Moderator** (`src/moderator/`): reads QB Reader tossups (and optional bonuses) to a room in large text, word by word or as a paragraph, with a scoreboard for 1-12 teams or players (+15/+10/-5, bonus +10 up to 30 per tossup) and exact undo (totals are derived from an action log). Keys are listed on the screen. Local only (`qbt.moderator.v1`).
+- **Cosmetics** (`src/cosmetics/`, Settings → Cosmetics, all off by default, `qbt.cosmetics.v1`): backdrops Stars / Bokeh / Waves (one canvas, ~24 fps, DPR capped at 1.5, paused while the tab is hidden) and Aurora / Grid (CSS); buzz effects (confetti on a power, glow on a ten, shake on a neg); reading style (question font from faces already loaded, follow-cursor band, drop cap), applied as data attributes on `<html>`. Under prefers-reduced-motion nothing animates.
+- **Layout** (`src/layout/`, Settings → Layout, plus "Customize this page" on Practice home): reorder (drag handle, Up/Down on the focused handle, arrow buttons) and hide cards on Practice home and your own profile. Saved to the account via `GET/PUT /api/me/layout` (`workers/room/layout.ts`, table `user_layout`) and in localStorage for guests; a guest layout is uploaded on first sign-in if the account has none. Card ids live in `src/layout/cards.ts`; a new card shows up in its default slot in saved layouts. Practice home cards: every mode (including Lightning, First Lines, Coach Mode, Fast Calculations), Research, Your numbers, Drilling. Profile cards: head, Achievements, By category, Trackers (owner only), Recent activity.
+- **Practice-home shortcuts** (must stay unique): T B R E V O I, L Lightning, F First Lines, C Coach Mode, M Fast Calculations, H Challenge, D Moderator; global 1-7, A (admin), ?. Listed in the `?` card in `App.tsx`.

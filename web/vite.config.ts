@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as esbuild } from 'esbuild';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin, type UserConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { OG_IMAGE, SEO_PAGES, SITE_NAME, SITE_ORIGIN, type SeoPage } from './seo.config';
 
@@ -183,8 +183,33 @@ function seoPages(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), seoPages(), serviceWorker()],
+/**
+ * Cloudflare Web Analytics beacon, injected into index.html ONLY when the
+ * build-time env var VITE_CF_BEACON_TOKEN is set (see NOTES.md, "Analytics").
+ * No token, no script: local dev and token-less builds load no tracker.
+ */
+export function cfBeacon(token: string | undefined): Plugin {
+  return {
+    name: 'qb-cf-beacon',
+    // Written as a raw string: Vite's tag serializer would JSON-escape the
+    // quotes inside data-cf-beacon. The token is restricted to [A-Za-z0-9_-],
+    // so it can't break out of the single-quoted attribute.
+    transformIndexHtml(html) {
+      const t = (token ?? '').trim();
+      if (!/^[A-Za-z0-9_-]+$/.test(t)) return html;
+      const tag = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${t}"}'></script>`;
+      return html.replace('</body>', `    ${tag}\n  </body>`);
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    react(),
+    seoPages(),
+    serviceWorker(),
+    cfBeacon(loadEnv(mode, ROOT, 'VITE_').VITE_CF_BEACON_TOKEN),
+  ],
   server: {
     port: 5180,
     proxy: {
@@ -203,4 +228,4 @@ export default defineConfig({
     environment: 'node',
     include: ['{src,workers}/**/__tests__/**/*.test.ts'],
   },
-} as Parameters<typeof defineConfig>[0]);
+}) as UserConfig);

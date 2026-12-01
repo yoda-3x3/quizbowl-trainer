@@ -35,4 +35,4 @@ export {
   POST_BUZZ_RANGE,
   THEMES,
 } from './useSettings';
-export type { Settings, ThemeId, ThemeOption } from './useSettings';
+export type { AchievementGlyphs, Settings, ThemeId, ThemeOption } from './useSettings';

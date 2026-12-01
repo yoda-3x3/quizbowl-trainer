@@ -47,6 +47,8 @@ import VoiceToggles from '../voice/VoiceToggles';
 import ChatSettings from '../chat/ChatSettings';
 import { startTour } from '../tour/tourStore';
 import TeamPicker from '../TeamPicker';
+import CosmeticsSettings from '../cosmetics/CosmeticsSettings';
+import LayoutSettings from '../layout/LayoutSettings';
 import {
   choiceIsValid,
   fetchMyTeam,
@@ -252,7 +254,24 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
             rating={myRating.rating}
             onToggle={() => set({ rankBackdrop: !settings.rankBackdrop })}
           />
+          <p className="tiny muted">Achievement style on profiles</p>
+          <ChipRow>
+            <Chip
+              label="Icons ◈ ⚡ ♛"
+              pressed={settings.achievementGlyphs === 'icons'}
+              onToggle={() => set({ achievementGlyphs: 'icons' })}
+            />
+            <Chip
+              label="Kanji 百 千 萬"
+              pressed={settings.achievementGlyphs === 'kanji'}
+              onToggle={() => set({ achievementGlyphs: 'kanji' })}
+            />
+          </ChipRow>
         </Sheet>
+
+        <CosmeticsSettings />
+
+        <LayoutSettings />
 
         <Sheet title="Data">
           <p className="tiny muted">

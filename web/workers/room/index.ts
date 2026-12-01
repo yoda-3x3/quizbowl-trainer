@@ -54,8 +54,13 @@
  *   POST /api/contact                      -> send a Contact & feedback message (signed in or out)
  *   GET  /api/admin/contact?state=open|resolved -> contact inbox (admin-only)
  *   POST /api/admin/contact/:id/resolve    -> mark a contact message resolved (admin-only)
+ *   GET  /api/admin/analytics?days=&bots=  -> usage analytics from D1 (analytics.ts, admin-only)
  *   *    /api/teams, /api/teams/*          -> team list, my team, team requests (teams.ts)
  *   *    /api/admin/teams[/*]              -> team review: approve/reject/merge/rename (teams.ts, admin-only)
+ *   *    /api/me/data/:kind[/:key]         -> synced personal Learn data, LWW (userData.ts, signed-in only)
+ *   GET  /api/me/achievements              -> the caller's earned achievements (userData.ts)
+ *   *    /api/challenges[/*]               -> friend challenges: list, send, play, hide (challenges.ts)
+ *   GET|PUT /api/me/layout                 -> card order + hidden cards per surface (layout.ts)
  *
  * A room code maps to a Durable Object by name, so every client using the same
  * code reaches the same instance no matter which edge location they hit.
@@ -66,6 +71,7 @@ import { makeRoomCode } from './protocol';
 import { d1Store, handleAuth, type RequestContext } from './auth';
 import { d1TournamentStore, handleTournaments } from './tournaments';
 import { d1AdminStore, handleAdmin, type RoomCloser } from './admin';
+import { handleAdminAnalytics } from './analytics';
 import { d1PacketStore, handlePackets } from './packets';
 import { d1RatingStore, handleAdminSetElo, handleRatings, recordMatchResult } from './ratings';
 import { d1BracketStore, handleBrackets, type MatchRoomOpener } from './brackets';
@@ -84,6 +90,9 @@ import type { HubPublish, HubPublisher } from './chatTypes';
 import { maybePostLobbyBotLine } from './botLobby';
 import { d1ContactStore, handleAdminContact, handleContact } from './contact';
 import { d1TeamStore, handleAdminTeams, handleTeams, type TeamDeps } from './teams';
+import { d1UserDataStore, handleUserData, resolveAchievements } from './userData';
+import { handleChallenges } from './challenges';
+import { handleLayout } from './layout';
 
 export { Room, ChatHub };
 
@@ -325,6 +334,25 @@ export default {
       if (response) return response;
     }
 
+    // Friend challenges and the per-account card layout.
+    if (url.pathname === '/api/challenges' || url.pathname.startsWith('/api/challenges/')) {
+      const response = await handleChallenges(request, {
+        auth: d1Store(env.DB),
+        db: env.DB,
+        hub: hubFor(env),
+        ctx: contextFrom(request),
+      });
+      if (response) return response;
+    }
+    if (url.pathname === '/api/me/layout') {
+      const response = await handleLayout(request, {
+        auth: d1Store(env.DB),
+        db: env.DB,
+        ctx: contextFrom(request),
+      });
+      if (response) return response;
+    }
+
     // Team review, ahead of the generic handleAdmin dispatch (which answers
     // every /api/admin/* path itself).
     if (url.pathname === '/api/admin/teams' || url.pathname.startsWith('/api/admin/teams/')) {
@@ -346,6 +374,13 @@ export default {
           d1ContactStore(env.DB),
           contextFrom(request),
         );
+        if (response) return response;
+      }
+
+      // Analytics (analytics.ts), ahead of the generic handleAdmin dispatch.
+      if (url.pathname === '/api/admin/analytics') {
+        const cache = typeof caches === 'undefined' ? null : caches.default;
+        const response = await handleAdminAnalytics(request, authStore, env.DB, contextFrom(request), cache);
         if (response) return response;
       }
 
@@ -455,6 +490,16 @@ export default {
       if (response) return response;
     }
 
+    // Synced personal data (Learn tools) and achievements.
+    if (url.pathname.startsWith('/api/me/')) {
+      const response = await handleUserData(request, {
+        auth: d1Store(env.DB),
+        store: d1UserDataStore(env.DB),
+        ctx: contextFrom(request),
+      });
+      if (response) return response;
+    }
+
     // Per-category stats, category tags and public profiles.
     if (
       url.pathname.startsWith('/api/stats/') ||
@@ -470,6 +515,8 @@ export default {
         d1RatingStore(env.DB),
         d1ProfileStore(env.DB),
         contextFrom(request),
+        async (id) =>
+          (await resolveAchievements(d1UserDataStore(env.DB), id, Date.now())).achievements,
       );
       if (response) return response;
     }

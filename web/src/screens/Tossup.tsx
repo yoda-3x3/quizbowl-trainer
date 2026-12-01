@@ -25,6 +25,7 @@ import { isStarred, star, unstar } from '../data/starred';
 import LiveArtPanel from '../art/LiveArtPanel';
 import LiveEarPanel from '../ear/LiveEarPanel';
 import PracticeSidebar from './PracticeSidebar';
+import RevealExtras from '../learn/components/RevealExtras';
 import {
   Button,
   Sheet,
@@ -50,6 +51,7 @@ import {
   useVoiceSettings,
 } from '../voice/useVoice';
 import { useLiveQuestionSignal } from '../chat/liveQuestion';
+import { effectFor, useBuzzEffect } from '../cosmetics/effects';
 
 export interface TossupProtestPayload {
   questionId: string;
@@ -463,6 +465,8 @@ export default function Tossup({ onExit, onProtest, source, title = 'Tossups' }:
 
   const result = reader.result;
   const accepted = result?.judgement.directive === 'accept';
+  // Cosmetic only (off unless turned on in Settings): confetti / glow / shake.
+  useBuzzEffect(result ? effectFor(result.points, result.powered) : null, result && current ? current.id : null, readCardRef);
   // Read-aloud means playing by ear: no text until the tossup is resolved.
   const hideForVoice = voice.read && current !== null && reader.phase !== 'resolved';
 
@@ -621,6 +625,9 @@ export default function Tossup({ onExit, onProtest, source, title = 'Tossups' }:
           </div>
         ) : null}
         </div>
+
+        {/* Learn hooks: your Answer Note for this answer, Save to folder. */}
+        {result && current ? <RevealExtras key={current.id} question={current} /> : null}
 
         {onProtest && result && current ? (
           protestFiled ? (
