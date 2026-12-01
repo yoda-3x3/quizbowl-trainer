@@ -56,6 +56,8 @@
  *   POST /api/admin/contact/:id/resolve    -> mark a contact message resolved (admin-only)
  *   *    /api/teams, /api/teams/*          -> team list, my team, team requests (teams.ts)
  *   *    /api/admin/teams[/*]              -> team review: approve/reject/merge/rename (teams.ts, admin-only)
+ *   *    /api/challenges[/*]               -> friend challenges: list, send, play, hide (challenges.ts)
+ *   GET|PUT /api/me/layout                 -> card order + hidden cards per surface (layout.ts)
  *
  * A room code maps to a Durable Object by name, so every client using the same
  * code reaches the same instance no matter which edge location they hit.
@@ -84,6 +86,8 @@ import type { HubPublish, HubPublisher } from './chatTypes';
 import { maybePostLobbyBotLine } from './botLobby';
 import { d1ContactStore, handleAdminContact, handleContact } from './contact';
 import { d1TeamStore, handleAdminTeams, handleTeams, type TeamDeps } from './teams';
+import { handleChallenges } from './challenges';
+import { handleLayout } from './layout';
 
 export { Room, ChatHub };
 
@@ -322,6 +326,25 @@ export default {
     // Teams: the public list, my team, team requests (teams.ts).
     if (url.pathname === '/api/teams' || url.pathname.startsWith('/api/teams/')) {
       const response = await handleTeams(request, teamDepsFor(request, env));
+      if (response) return response;
+    }
+
+    // Friend challenges and the per-account card layout.
+    if (url.pathname === '/api/challenges' || url.pathname.startsWith('/api/challenges/')) {
+      const response = await handleChallenges(request, {
+        auth: d1Store(env.DB),
+        db: env.DB,
+        hub: hubFor(env),
+        ctx: contextFrom(request),
+      });
+      if (response) return response;
+    }
+    if (url.pathname === '/api/me/layout') {
+      const response = await handleLayout(request, {
+        auth: d1Store(env.DB),
+        db: env.DB,
+        ctx: contextFrom(request),
+      });
       if (response) return response;
     }
 

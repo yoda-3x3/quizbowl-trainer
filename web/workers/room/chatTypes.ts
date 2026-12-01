@@ -140,6 +140,8 @@ export type HubEvent =
   | { t: 'friends' }
   /** Group/team membership or name changed: refetch the group list. */
   | { t: 'groups' }
+  /** A friend challenge was sent to you or answered: refetch /api/challenges. */
+  | { t: 'challenges' }
   | { t: 'presence'; userId: number; online: boolean }
   | { t: 'muted'; until: number | null }
   | { t: 'pong' };
