@@ -72,6 +72,8 @@ export interface PublicProfile {
   categories: CategoryMetrics[];
   recent_attempts: ProfileRecentAttempt[];
   recent_matches: ProfileRecentMatch[];
+  /** Earned achievements (workers/room/achievements.ts), same rule for every account. Absent on older servers. */
+  achievements?: Array<{ id: string; unlocked_at: number }>;
   url: string;
 }
 

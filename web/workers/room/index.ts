@@ -57,6 +57,8 @@
  *   GET  /api/admin/analytics?days=&bots=  -> usage analytics from D1 (analytics.ts, admin-only)
  *   *    /api/teams, /api/teams/*          -> team list, my team, team requests (teams.ts)
  *   *    /api/admin/teams[/*]              -> team review: approve/reject/merge/rename (teams.ts, admin-only)
+ *   *    /api/me/data/:kind[/:key]         -> synced personal Learn data, LWW (userData.ts, signed-in only)
+ *   GET  /api/me/achievements              -> the caller's earned achievements (userData.ts)
  *
  * A room code maps to a Durable Object by name, so every client using the same
  * code reaches the same instance no matter which edge location they hit.
@@ -86,6 +88,7 @@ import type { HubPublish, HubPublisher } from './chatTypes';
 import { maybePostLobbyBotLine } from './botLobby';
 import { d1ContactStore, handleAdminContact, handleContact } from './contact';
 import { d1TeamStore, handleAdminTeams, handleTeams, type TeamDeps } from './teams';
+import { d1UserDataStore, handleUserData, resolveAchievements } from './userData';
 
 export { Room, ChatHub };
 
@@ -464,6 +467,16 @@ export default {
       if (response) return response;
     }
 
+    // Synced personal data (Learn tools) and achievements.
+    if (url.pathname.startsWith('/api/me/')) {
+      const response = await handleUserData(request, {
+        auth: d1Store(env.DB),
+        store: d1UserDataStore(env.DB),
+        ctx: contextFrom(request),
+      });
+      if (response) return response;
+    }
+
     // Per-category stats, category tags and public profiles.
     if (
       url.pathname.startsWith('/api/stats/') ||
@@ -479,6 +492,8 @@ export default {
         d1RatingStore(env.DB),
         d1ProfileStore(env.DB),
         contextFrom(request),
+        async (id) =>
+          (await resolveAchievements(d1UserDataStore(env.DB), id, Date.now())).achievements,
       );
       if (response) return response;
     }

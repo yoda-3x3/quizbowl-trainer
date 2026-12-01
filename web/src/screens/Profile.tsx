@@ -14,6 +14,9 @@ import RankBadge from '../RankBadge';
 import { PlayerName, TagChips } from '../TagChips';
 import { fetchProfile, profileUrl, syncAttempts, type PublicProfile } from '../profile';
 import { teamOf } from '../teams';
+import AchievementsSheet from '../learn/components/Achievements';
+import ProfileTrackers from '../learn/components/ProfileTrackers';
+import PracticeSet, { type PracticeSetSpec } from '../learn/components/PracticeSet';
 import './Profile.css';
 
 function ago(at: number, now: number): string {
@@ -40,6 +43,8 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  // A practice set launched from Gap Finder plays in place of the profile.
+  const [practice, setPractice] = useState<PracticeSetSpec | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -80,6 +85,10 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
 
   const now = Date.now();
 
+  if (practice && isMe) {
+    return <PracticeSet spec={practice} onExit={() => setPractice(null)} />;
+  }
+
   return (
     <>
       <header className="topbar">
@@ -106,6 +115,8 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
         ) : (
           <>
             <ProfileHead profile={profile} />
+
+            <AchievementsSheet earned={profile.achievements ?? []} isMe={isMe} />
 
             <Sheet
               title="By category"
@@ -167,6 +178,9 @@ export default function Profile({ userId, onExit }: { userId: number; onExit(): 
                 accuracy + power rate in each category.
               </p>
             </Sheet>
+
+            {/* Private trackers: the owner's own device log, never shown to others. */}
+            {isMe ? <ProfileTrackers onPlay={setPractice} /> : null}
 
             <Sheet title="Recent activity">
               {profile.recent_matches.length > 0 ? (

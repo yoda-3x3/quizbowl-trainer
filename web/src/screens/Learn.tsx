@@ -1,8 +1,10 @@
 /**
  * The Learn tab: a Duolingo-style study surface over the event log.
  *
- * Three sections, stacked:
+ * Four sections, stacked:
  *   1. A streak header with the flame, today's lesson goal and total XP.
+ *   1b. Study tools (src/learn/tools): Missed Clues, Flashcards, Answer Notes,
+ *      Question Folders, Weekly Plan, Tournament Prep, each its own screen.
  *   2. Units — one per Category — each with a vertical path of 5 lessons.
  *   3. A short review queue of missed items, each with its own retry.
  *
@@ -25,13 +27,17 @@ import StreakHeader from '../learn/components/StreakHeader';
 import UnitPath from '../learn/components/UnitPath';
 import ReviewCard from '../learn/components/ReviewCard';
 import LessonSession from '../learn/components/LessonSession';
+import PracticeSet, { type PracticeSetSpec } from '../learn/components/PracticeSet';
+import { ToolCards, ToolScreen, type ToolId } from '../learn/tools/LearnTools';
 import { PillRow, StatPill, pct } from '../ui';
 import type { AttemptEvent, Tossup as TossupQuestion } from '../types';
 import '../learn/learn.css';
 
 type Mode =
   | { kind: 'browsing' }
-  | { kind: 'lesson'; lesson: LessonDef; pinned?: TossupQuestion[] };
+  | { kind: 'lesson'; lesson: LessonDef; pinned?: TossupQuestion[] }
+  | { kind: 'tool'; tool: ToolId }
+  | { kind: 'set'; spec: PracticeSetSpec; from: ToolId };
 
 /**
  * Rebuilds a bare Tossup from the snapshot stored on a review event. The
@@ -80,10 +86,11 @@ export default function Learn() {
     };
   }, []);
 
-  // Re-read the log whenever we come back from a lesson so the streak, the
-  // unit progress and the review queue reflect what was just played.
+  // Re-read the log whenever we come back from a lesson or a set so the
+  // streak, the unit progress, the review queue and the tools reflect what
+  // was just played.
   useEffect(() => {
-    if (mode.kind === 'browsing') reload();
+    if (mode.kind === 'browsing' || mode.kind === 'tool') reload();
   }, [mode.kind, reload]);
 
   const loaded = events ?? [];
@@ -114,6 +121,23 @@ export default function Learn() {
   const exitLesson = useCallback(() => {
     setMode({ kind: 'browsing' });
   }, []);
+
+  if (mode.kind === 'set') {
+    const back = mode.from;
+    return <PracticeSet spec={mode.spec} onExit={() => setMode({ kind: 'tool', tool: back })} />;
+  }
+
+  if (mode.kind === 'tool') {
+    const tool = mode.tool;
+    return (
+      <ToolScreen
+        tool={tool}
+        events={events ?? []}
+        onExit={exitLesson}
+        onPlay={(spec) => setMode({ kind: 'set', spec, from: tool })}
+      />
+    );
+  }
 
   if (mode.kind === 'lesson') {
     return (
@@ -165,6 +189,13 @@ export default function Learn() {
                   Streak and progress
                 </h2>
                 <StreakHeader summary={streak} />
+              </section>
+
+              <section className="learn-duo__section" aria-labelledby="learn-tools-heading">
+                <h2 className="learn-duo__heading" id="learn-tools-heading">
+                  Study tools
+                </h2>
+                <ToolCards events={loaded} onOpen={(tool) => setMode({ kind: 'tool', tool })} />
               </section>
 
               <section className="learn-duo__section" aria-labelledby="learn-units-heading">

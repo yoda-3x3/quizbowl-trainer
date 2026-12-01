@@ -252,6 +252,19 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
             rating={myRating.rating}
             onToggle={() => set({ rankBackdrop: !settings.rankBackdrop })}
           />
+          <p className="tiny muted">Achievement style on profiles</p>
+          <ChipRow>
+            <Chip
+              label="Icons ◈ ⚡ ♛"
+              pressed={settings.achievementGlyphs === 'icons'}
+              onToggle={() => set({ achievementGlyphs: 'icons' })}
+            />
+            <Chip
+              label="Kanji 百 千 萬"
+              pressed={settings.achievementGlyphs === 'kanji'}
+              onToggle={() => set({ achievementGlyphs: 'kanji' })}
+            />
+          </ChipRow>
         </Sheet>
 
         <Sheet title="Data">
