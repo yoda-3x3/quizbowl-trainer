@@ -10,14 +10,16 @@
  */
 
 import { Button, Sheet } from '../ui';
-import { useLeaderboard } from '../rank';
+import { useLeaderboard, type LeaderboardEntry } from '../rank';
 import RankBadge, { RankTitle } from '../RankBadge';
 import { PlayerName, TagChips } from '../TagChips';
-import { useTags } from '../profile';
+import { useTags, type Tag } from '../profile';
+import { teamOf } from '../teams';
 import { useAuth } from '../auth';
 import EloChart from '../EloChart';
 import './Tournaments.css';
 import '../EloChart.css';
+import './Leaderboard.css';
 
 /** Its own tab now, so `onExit` is optional: only an overlay needs Done. */
 export default function Leaderboard({ onExit }: { onExit?(): void }) {
@@ -71,24 +73,7 @@ export default function Leaderboard({ onExit }: { onExit?(): void }) {
             >
               <div className="leaderboard">
                 {board.entries.map((e) => (
-                  <div
-                    key={e.user_id}
-                    className={`leaderboard__row${e.rank.is_god ? ' leaderboard__row--god' : ''}${
-                      e.user_id === meId ? ' leaderboard__row--me' : ''
-                    }`}
-                  >
-                    <span className="leaderboard__position">#{e.position}</span>
-                    <span className="leaderboard__name">
-                      <PlayerName name={e.username} userId={e.user_id} />{' '}
-                      <TagChips tags={tags[e.user_id]} max={3} />
-                      {e.rank.is_god ? <RankTitle /> : null}
-                    </span>
-                    <RankBadge rating={e} variant="compact" />
-                    {e.rated === false ? (
-                      <span className="leaderboard__unrated">unrated</span>
-                    ) : null}
-                    <span className="leaderboard__elo tiny muted">{e.elo} ELO</span>
-                  </div>
+                  <LeaderboardRow key={e.user_id} entry={e} tags={tags[e.user_id]} meId={meId} />
                 ))}
               </div>
             </Sheet>
@@ -96,5 +81,41 @@ export default function Leaderboard({ onExit }: { onExit?(): void }) {
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * One player. The team (when set) is a quiet second line under the name, so
+ * the row keeps its width at 390px. Every row renders the same way.
+ */
+export function LeaderboardRow({
+  entry: e,
+  tags,
+  meId,
+}: {
+  entry: LeaderboardEntry;
+  tags?: Tag[];
+  meId: number | null;
+}) {
+  const team = teamOf(e);
+  return (
+    <div
+      className={`leaderboard__row${e.rank.is_god ? ' leaderboard__row--god' : ''}${
+        e.user_id === meId ? ' leaderboard__row--me' : ''
+      }`}
+    >
+      <span className="leaderboard__position">#{e.position}</span>
+      <span className="leaderboard__who">
+        <span className="leaderboard__name">
+          <PlayerName name={e.username} userId={e.user_id} />{' '}
+          <TagChips tags={tags} max={3} />
+          {e.rank.is_god ? <RankTitle /> : null}
+        </span>
+        {team ? <span className="leaderboard__team">{team.name}</span> : null}
+      </span>
+      <RankBadge rating={e} variant="compact" />
+      {e.rated === false ? <span className="leaderboard__unrated">unrated</span> : null}
+      <span className="leaderboard__elo tiny muted">{e.elo} ELO</span>
+    </div>
   );
 }

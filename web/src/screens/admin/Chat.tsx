@@ -7,8 +7,9 @@
  *    reports can be dismissed (which also restores an auto-hidden message),
  *    deleted, or the sender muted.
  *  - Mutes: every currently muted user, with Unmute.
- *  - DMs: find a user, list their DM threads, read a thread (read-only) and
- *    delete individual messages or mute that user.
+ *  - DMs: find a user, list their DM threads and their group / team chats,
+ *    read any of them (read-only) and delete individual messages or mute
+ *    that user.
  *
  * Message bodies are rendered as plain React text, never as HTML. Admins may
  * see roles, so bot and admin senders carry a small badge here (and only here).
@@ -19,8 +20,10 @@ import { Button, Field, Sheet, TextInput } from '../../ui';
 import {
   deleteChatMessage,
   isPermanentMute,
+  listChannelMessages,
   listDmThreadMessages,
   listUserDmThreads,
+  listUserGroupChats,
   muteChatUser,
   resolveChatReport,
   searchChatUsers,
@@ -32,6 +35,7 @@ import {
   type AdminChatReport,
   type AdminChatUser,
   type AdminDmThread,
+  type AdminGroupChat,
   type ChatMuteDuration,
   type ChatReportState,
 } from '../../admin';
@@ -83,7 +87,11 @@ export function channelLabel(
   names: Map<number, string> = new Map(),
 ): string {
   if (channel === 'lobby') return 'Lobby';
+  const side = /^room:([^:]+):([ab])$/.exec(channel);
+  if (side) return `Room ${side[1]} (side ${side[2]!.toUpperCase()} team chat)`;
   if (channel.startsWith('room:')) return `Room ${channel.slice(5)}`;
+  const group = /^(group|team):(\d+)$/.exec(channel);
+  if (group) return `${group[1] === 'team' ? 'Team chat' : 'Group chat'} #${group[2]}`;
   const dm = /^dm:(\d+):(\d+)$/.exec(channel);
   if (dm) {
     const a = Number(dm[1]);
@@ -551,6 +559,8 @@ function ChatDms() {
   const [user, setUser] = useState<AdminChatUser | null>(null);
   const [threads, setThreads] = useState<AdminDmThread[] | null>(null);
   const [peer, setPeer] = useState<AdminDmThread | null>(null);
+  const [groups, setGroups] = useState<AdminGroupChat[] | null>(null);
+  const [group, setGroup] = useState<AdminGroupChat | null>(null);
   const [messages, setMessages] = useState<AdminChatMessage[] | null>(null);
   const [hasOlder, setHasOlder] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -576,9 +586,21 @@ function ChatDms() {
   };
 
   const loadThreads = useCallback(
-    (u: AdminChatUser) => guard(async () => setThreads(await listUserDmThreads(u.userId))),
+    (u: AdminChatUser) =>
+      guard(async () => {
+        const [t, g] = await Promise.all([listUserDmThreads(u.userId), listUserGroupChats(u.userId)]);
+        setThreads(t);
+        setGroups(g);
+      }),
     [guard],
   );
+
+  /** The open conversation's page fetcher: a DM thread or a group / team channel. */
+  const fetchPage = (before?: number): Promise<AdminChatMessage[]> | null => {
+    if (group) return listChannelMessages(group.channel, before);
+    if (user && peer) return listDmThreadMessages(user.userId, peer.peerId, before);
+    return null;
+  };
 
   useEffect(() => {
     if (user) void loadThreads(user);
@@ -587,6 +609,7 @@ function ChatDms() {
   const openThread = (t: AdminDmThread) => {
     if (!user) return;
     setPeer(t);
+    setGroup(null);
     setMessages(null);
     setHasOlder(true);
     void guard(async () => {
@@ -596,16 +619,30 @@ function ChatDms() {
     });
   };
 
+  const openGroup = (g: AdminGroupChat) => {
+    setGroup(g);
+    setPeer(null);
+    setMessages(null);
+    setHasOlder(true);
+    void guard(async () => {
+      const page = await listChannelMessages(g.channel);
+      setMessages(page);
+      setHasOlder(page.length > 0);
+    });
+  };
+
   const reloadThread = async () => {
-    if (!user || !peer) return;
-    setMessages(await listDmThreadMessages(user.userId, peer.peerId));
+    const p = fetchPage();
+    if (p) setMessages(await p);
   };
 
   const loadOlder = () => {
-    if (!user || !peer || !messages || messages.length === 0) return;
+    if (!messages || messages.length === 0) return;
     const oldest = messages[0]!.id;
+    const p = fetchPage(oldest);
+    if (!p) return;
     void guard(async () => {
-      const page = await listDmThreadMessages(user.userId, peer.peerId, oldest);
+      const page = await p;
       if (page.length === 0) setHasOlder(false);
       else setMessages((prev) => [...page, ...(prev ?? [])]);
     });
@@ -655,6 +692,8 @@ function ChatDms() {
             setUser(u);
             setThreads(null);
             setPeer(null);
+            setGroups(null);
+            setGroup(null);
             setMessages(null);
           }}
         />
@@ -676,13 +715,18 @@ function ChatDms() {
         />
       ) : null}
 
-      {user && peer ? (
+      {user && groups ? (
+        <GroupChatList groups={groups} selectedChannel={group?.channel ?? null} onOpen={openGroup} />
+      ) : null}
+
+      {user && (peer || group) ? (
         messages === null ? (
           <p className="tiny muted">loading</p>
         ) : (
           <DmThreadMessages
             ownerName={user.username}
-            peerName={peer.peerUsername}
+            peerName={peer?.peerUsername ?? ''}
+            title={group ? `${group.kind === 'team' ? 'Team chat' : 'Group chat'}: ${group.name}` : undefined}
             messages={messages}
             hasOlder={hasOlder}
             busy={busy}
@@ -771,9 +815,57 @@ export function DmThreadList({
   );
 }
 
+export function GroupChatList({
+  groups,
+  selectedChannel,
+  onOpen,
+}: {
+  groups: AdminGroupChat[];
+  selectedChannel: string | null;
+  onOpen(g: AdminGroupChat): void;
+}) {
+  if (groups.length === 0) return <p className="tiny muted">no group or team chats</p>;
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>group / team chat</th>
+          <th>kind</th>
+          <th>members</th>
+          <th>last message</th>
+          <th>messages</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {groups.map((g) => (
+          <tr key={g.channel}>
+            <td>{g.name}</td>
+            <td>{g.kind}</td>
+            <td>{g.memberCount}</td>
+            <td>{fmtTime(g.lastMessageAt)}</td>
+            <td>{g.count}</td>
+            <td>
+              <Button
+                small
+                variant="ghost"
+                disabled={selectedChannel === g.channel}
+                onClick={() => onOpen(g)}
+              >
+                Open
+              </Button>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function DmThreadMessages({
   ownerName,
   peerName,
+  title,
   messages,
   hasOlder,
   busy,
@@ -782,6 +874,8 @@ export function DmThreadMessages({
 }: {
   ownerName: string;
   peerName: string;
+  /** Heading override (group / team chats); defaults to "DM between …". */
+  title?: string;
   messages: AdminChatMessage[];
   hasOlder: boolean;
   busy: boolean;
@@ -790,9 +884,7 @@ export function DmThreadMessages({
 }) {
   return (
     <div style={ROW_BOX}>
-      <strong>
-        DM between {ownerName} and {peerName}
-      </strong>
+      <strong>{title ?? `DM between ${ownerName} and ${peerName}`}</strong>
       {messages.length > 0 && hasOlder ? (
         <div>
           <Button small variant="ghost" disabled={busy} onClick={onLoadOlder}>

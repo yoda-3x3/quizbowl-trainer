@@ -13,6 +13,16 @@
 
 import { hash, verify } from './password';
 import { TOS_VERSION, ageGateError } from './terms';
+import type { TeamRef } from './chatTypes';
+import {
+  createTeamRequest,
+  findApprovedTeam,
+  findApprovedTeamByName,
+  parseTeamRequest,
+  setUserTeam,
+  teamIdOf,
+  type TeamRequestInput,
+} from './teamCore';
 import {
   SESSION_TTL_MS,
   newSessionToken,
@@ -90,6 +100,11 @@ export interface AuthStore {
   setTosAccepted?(userId: number, version: string, at: number): Promise<void>;
   /** Records that a user finished (or skipped) the walkthrough. Optional for test doubles. */
   setTourDone?(userId: number, at: number): Promise<void>;
+  /** Team lookups and writes for signup's optional team fields. Optional for test doubles. */
+  findApprovedTeam?(id: number): Promise<TeamRef | null>;
+  findApprovedTeamByName?(name: string): Promise<TeamRef | null>;
+  setUserTeam?(userId: number, teamId: number | null): Promise<void>;
+  createTeamRequest?(userId: number, req: TeamRequestInput, now: number): Promise<unknown>;
   createSession(
     token: string,
     userId: number,
@@ -263,6 +278,11 @@ export function d1Store(db: D1Database): AuthStore {
         .run();
     },
 
+    findApprovedTeam: (id) => findApprovedTeam(db, id),
+    findApprovedTeamByName: (name) => findApprovedTeamByName(db, name),
+    setUserTeam: (userId, teamId) => setUserTeam(db, userId, teamId),
+    createTeamRequest: (userId, req, now) => createTeamRequest(db, userId, req, now),
+
     async createSession(token, userId, createdAt, expiresAt) {
       await db
         .prepare(
@@ -388,6 +408,42 @@ export async function requireUser(
 // Endpoints
 // ---------------------------------------------------------------------------
 
+type SignupTeam =
+  | { kind: 'none' }
+  | { kind: 'team'; team: TeamRef }
+  | { kind: 'request'; request: TeamRequestInput };
+
+/**
+ * Signup's optional team: `teamId` (an approved team) or `teamRequest`
+ * ({ name, city?, region? }, "my team isn't listed"). Checked before the
+ * account exists so a bad choice stores nothing.
+ */
+async function readSignupTeam(
+  body: Record<string, unknown>,
+  store: AuthStore,
+): Promise<SignupTeam | { error: string; status: number }> {
+  const hasId = body.teamId !== undefined && body.teamId !== null;
+  const hasReq = body.teamRequest !== undefined && body.teamRequest !== null;
+  if (hasId && hasReq) return { error: 'Pick a team or request a new one, not both.', status: 400 };
+  if (hasId) {
+    const id = teamIdOf(body.teamId);
+    const team = id !== null && store.findApprovedTeam ? await store.findApprovedTeam(id) : null;
+    if (!team) return { error: 'Pick a team from the list.', status: 400 };
+    return { kind: 'team', team };
+  }
+  if (hasReq) {
+    const parsed = parseTeamRequest(body.teamRequest);
+    if (!parsed.ok) return { error: parsed.error, status: 400 };
+    if (!store.createTeamRequest) return { error: 'not available', status: 500 };
+    const listed = store.findApprovedTeamByName
+      ? await store.findApprovedTeamByName(parsed.value.name)
+      : null;
+    if (listed) return { error: 'That team is already listed.', status: 409 };
+    return { kind: 'request', request: parsed.value };
+  }
+  return { kind: 'none' };
+}
+
 async function handleSignup(
   request: Request,
   store: AuthStore,
@@ -408,6 +464,9 @@ async function handleSignup(
   const ageErr = ageGateError(birthYear, ctx.now);
   if (ageErr) return json({ error: ageErr }, 400);
 
+  const team = await readSignupTeam(creds.body, store);
+  if ('error' in team) return json({ error: team.error }, team.status);
+
   const existing = await store.findUserByUsername(creds.username);
   if (existing) return json({ error: 'username taken' }, 409);
 
@@ -421,6 +480,9 @@ async function handleSignup(
     tosAcceptedAt: ctx.now,
     birthYear: birthYear as number,
   });
+  if (team.kind === 'team' && store.setUserTeam) await store.setUserTeam(id, team.team.id);
+  if (team.kind === 'request' && store.createTeamRequest)
+    await store.createTeamRequest(id, team.request, ctx.now);
 
   const token = newSessionToken();
   await store.createSession(token, id, ctx.now, ctx.now + SESSION_TTL_MS);

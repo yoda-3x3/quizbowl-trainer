@@ -1,9 +1,15 @@
 /**
  * Chat REST endpoints, /api/chat/* (contract: chat-contract.md, chatTypes.ts).
  *
- * Every send (lobby, DM) runs the same pipeline, in this order:
- *   signed in? -> canPost(actor, surface, now) -> filterMessage(body)
+ * Every send (lobby, DM, group, team) runs the same pipeline, in this order:
+ *   signed in? -> canPost(actor, surface, now) [Terms of Service, then mute,
+ *   then the 24h gate for the lobby] -> filterMessage(body)
  *   -> checkRate(recentByUser(id, now - 60s), body, now) -> insert.
+ * Sending a friend request also requires the current Terms.
+ *
+ * Group chats (`group:<id>`, user-made, friends only, max 12) and team chats
+ * (`team:<id>`, members = users.team_id) live under /api/chat/groups*. They
+ * follow DM rules (no 24h gate). Non-members get 404 for everything.
  *
  * Bot invisibility (hard rule): no response here contains a role, and none
  * differs depending on whether the other user is a bot. A bot is treated
@@ -17,10 +23,20 @@
 
 import { requireUser, type AuthStore, type RequestContext } from './auth';
 import { filterMessage } from './chatFilter';
-import { canPost, checkRate, reasonText, type ChatRefusalReason, type ChatSurface } from './chatPolicy';
+import {
+  canPost,
+  checkRate,
+  hasAcceptedTerms,
+  reasonText,
+  type ChatRefusalReason,
+  type ChatSurface,
+} from './chatPolicy';
 import type { ChatApiStore, ChatUserRow, DmThreadRow } from './chatStore';
 import {
   dmChannel,
+  groupChannel,
+  teamChannel,
+  GROUP_MAX_MEMBERS,
   type ChatActorRow,
   type ChatChannel,
   type ChatMe,
@@ -28,6 +44,8 @@ import {
   type DmPolicy,
   type DmThreadView,
   type FriendView,
+  type GroupMemberView,
+  type GroupView,
   type HubPublish,
   type HubPublisher,
   type ReportReason,
@@ -92,6 +110,7 @@ export function parseId(raw: string | null | undefined): number | null {
 }
 
 const REJECT_STATUS: Record<ChatRefusalReason, number> = {
+  terms: 403,
   muted: 403,
   too_new: 403,
   empty: 400,
@@ -133,13 +152,14 @@ async function safeOnline(hub: HubPublisher, ids: number[]): Promise<number[]> {
 
 /**
  * Tells everyone who could be showing a message that it is gone: the hub for
- * lobby / DM channels, the Room DO for room:<CODE> channels.
+ * lobby / DM / group / team channels, the Room DO for room:<CODE> and its
+ * side channels room:<CODE>:<side>.
  */
 export async function announceRemoval(
   m: { channel: ChatChannel; id: number },
-  hub: HubPublisher,
-  rooms: RoomChatDeleter,
+  d: Pick<ChatDeps, 'hub' | 'rooms' | 'store'>,
 ): Promise<void> {
+  const { hub, rooms } = d;
   const event = { t: 'deleted' as const, channel: m.channel, messageId: m.id };
   if (m.channel === 'lobby') {
     await safePublish(hub, { targets: 'lobby', event });
@@ -150,7 +170,17 @@ export async function announceRemoval(
     await safePublish(hub, { targets: [Number(dm[1]), Number(dm[2])], event });
     return;
   }
-  const room = /^room:([A-Za-z0-9]+)$/.exec(m.channel);
+  const ref = parseGroupChannel(m.channel);
+  if (ref) {
+    try {
+      const ids = await channelMemberIds(d.store, ref);
+      if (ids.length > 0) await safePublish(hub, { targets: ids, event });
+    } catch (err) {
+      console.error('group chat delete fan-out failed', err);
+    }
+    return;
+  }
+  const room = /^room:([A-Za-z0-9]+)(?::[ab])?$/.exec(m.channel);
   if (room && room[1]) {
     try {
       await rooms.deleteMessage(room[1].toUpperCase(), m.id);
@@ -178,7 +208,12 @@ async function sendGate(
   extraCheck?: () => Promise<Response | null>,
 ): Promise<Gate> {
   const decision = canPost(actor, surface, now);
-  if (!decision.ok) return { ok: false, response: rejection(decision.reason, now, { until: decision.until }) };
+  if (!decision.ok) {
+    return {
+      ok: false,
+      response: rejection(decision.reason, now, decision.until != null ? { until: decision.until } : {}),
+    };
+  }
   const filtered = filterMessage(typeof raw === 'string' ? raw : '');
   if (!filtered.ok) return { ok: false, response: rejection(filtered.reason, now) };
   if (extraCheck) {
@@ -251,6 +286,13 @@ async function handleMe(d: ChatDeps, me: ChatActorRow): Promise<Response> {
     const channel = dmChannel(t.userA, t.userB);
     dms += await d.store.unreadCount(channel, me.id, await d.store.getRead(me.id, channel));
   }
+  const team = await d.store.userTeam(me.id);
+  const groupChannels = (await d.store.groupsFor(me.id)).map((g) => groupChannel(g.id));
+  if (team) groupChannels.push(teamChannel(team.id));
+  let groups = 0;
+  for (const channel of groupChannels) {
+    groups += await d.store.channelUnread(channel, me.id, await d.store.getRead(me.id, channel));
+  }
   const body: ChatMe = {
     userId: me.id,
     username: me.username,
@@ -261,7 +303,8 @@ async function handleMe(d: ChatDeps, me: ChatActorRow): Promise<Response> {
       room: canPost(me, 'room', now),
       dm: canPost(me, 'dm', now),
     },
-    unread: { dms, requests: friendIn.length + threadIn.length },
+    unread: { dms, requests: friendIn.length + threadIn.length, groups },
+    team,
   };
   return json(body);
 }
@@ -512,6 +555,7 @@ async function handleFriendsList(d: ChatDeps, me: ChatActorRow): Promise<Respons
 
 async function handleFriendRequest(d: ChatDeps, me: ChatActorRow, request: Request): Promise<Response> {
   const now = d.ctx.now;
+  if (!hasAcceptedTerms(me)) return rejection('terms', now);
   const b = await readBody(request);
   if (!b) return json({ error: 'invalid body' }, 400);
   const peer = await resolvePeer(d.store, b);
@@ -596,12 +640,14 @@ async function handleReport(d: ChatDeps, me: ChatActorRow, messageId: number, re
   const now = d.ctx.now;
   const msg = await d.store.getMessage(messageId);
   const parts = msg ? dmParticipants(msg.channel) : null;
+  const groupRef = msg ? parseGroupChannel(msg.channel) : null;
   const visible =
     msg != null &&
     msg.deletedAt == null &&
     msg.hiddenAt == null &&
     (!msg.shadow || msg.userId === me.id) &&
-    (parts == null || parts.includes(me.id));
+    (parts == null || parts.includes(me.id)) &&
+    (groupRef == null || (await loadGroup(d.store, me.id, groupRef)) != null);
   if (!msg || !visible) return json({ error: 'No such message' }, 404);
   if (msg.userId === me.id) return json({ error: "You can't report your own message." }, 400);
 
@@ -620,9 +666,275 @@ async function handleReport(d: ChatDeps, me: ChatActorRow, messageId: number, re
   });
   if ((await d.store.openReporterCount(messageId)) >= AUTO_HIDE_REPORTS) {
     await d.store.hideMessage(messageId, now);
-    await announceRemoval(msg, d.hub, d.rooms);
+    await announceRemoval(msg, d);
   }
   return json({ ok: true });
+}
+
+// ---------------------------------------------------------------------------
+// Group chats and team chats
+// ---------------------------------------------------------------------------
+
+export const GROUP_NAME_MAX = 40;
+const GROUP_LIST_MAX = 100;
+const NO_SUCH_GROUP = { error: 'No such group' };
+export const GROUP_FRIENDS_ONLY_ERROR = 'You can only add friends to a group.';
+export const GROUP_FULL_ERROR = `Groups can have at most ${GROUP_MAX_MEMBERS} members.`;
+export const GROUP_OWNER_ONLY_ERROR = 'Only the group owner can do that.';
+export const TEAM_CHAT_FIXED_ERROR = 'Team chat membership follows your team.';
+
+export type GroupRef = { kind: 'group' | 'team'; id: number; channel: ChatChannel };
+
+/** `group:<id>` / `team:<id>` (path segments may arrive percent-encoded), else null. */
+export function parseGroupChannel(raw: string | null | undefined): GroupRef | null {
+  if (raw == null) return null;
+  let s = raw;
+  try {
+    s = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const m = /^(group|team):(\d{1,15})$/.exec(s);
+  if (!m) return null;
+  const id = parseId(m[2]);
+  if (id == null) return null;
+  const kind = m[1] === 'team' ? 'team' : 'group';
+  return { kind, id, channel: kind === 'team' ? teamChannel(id) : groupChannel(id) };
+}
+
+/** Everyone a group / team channel's messages go to. */
+async function channelMemberIds(store: ChatApiStore, ref: GroupRef): Promise<number[]> {
+  if (ref.kind === 'team') return (await store.teamMembers(ref.id)).map((m) => m.userId);
+  return (await store.groupMembers(ref.id)).map((m) => m.userId);
+}
+
+interface LoadedGroup {
+  ref: GroupRef;
+  name: string;
+  ownerId: number | null;
+  /** Longest-standing first for groups; by username for teams. */
+  members: GroupMemberView[];
+  /** For ordering the list when there are no messages yet. */
+  activityAt: number;
+}
+
+/** The group / team chat as `me` may see it, or null when `me` is not a member. */
+async function loadGroup(store: ChatApiStore, me: number, ref: GroupRef): Promise<LoadedGroup | null> {
+  if (ref.kind === 'team') {
+    const team = await store.userTeam(me);
+    if (!team || team.id !== ref.id) return null;
+    const members = (await store.teamMembers(ref.id)).map((m) => ({ ...m, role: 'member' as const }));
+    return { ref, name: team.name, ownerId: null, members, activityAt: 0 };
+  }
+  const g = await store.getGroup(ref.id);
+  if (!g) return null;
+  const rows = await store.groupMembers(ref.id);
+  if (!rows.some((m) => m.userId === me)) return null;
+  const members = rows.map((m) => ({ userId: m.userId, username: m.username, role: m.role }));
+  return { ref, name: g.name, ownerId: g.ownerId, members, activityAt: g.updatedAt };
+}
+
+async function groupView(store: ChatApiStore, me: number, g: LoadedGroup): Promise<GroupView> {
+  const channel = g.ref.channel;
+  const lastMessage = (await store.listChannel(channel, me, { limit: 1 }))[0] ?? null;
+  const unread = await store.channelUnread(channel, me, await store.getRead(me, channel));
+  return {
+    channel,
+    kind: g.ref.kind,
+    id: g.ref.id,
+    name: g.name,
+    ownerId: g.ownerId,
+    memberCount: g.members.length,
+    lastMessage,
+    unread,
+  };
+}
+
+/** Trimmed, filtered group name, or a 400. Masked words are refused, not stored masked. */
+function checkGroupName(raw: unknown): { ok: true; name: string } | { ok: false; response: Response } {
+  const name = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+  if (name.length === 0 || name.length > GROUP_NAME_MAX) {
+    return { ok: false, response: json({ error: `Group names are 1-${GROUP_NAME_MAX} characters.` }, 400) };
+  }
+  const filtered = filterMessage(name);
+  if (!filtered.ok) {
+    return { ok: false, response: json({ error: "That name has language that isn't allowed." }, 400) };
+  }
+  const stars = (s: string) => s.split('*').length - 1;
+  if (stars(filtered.body) !== stars(name)) {
+    return { ok: false, response: json({ error: 'Pick a different name.' }, 400) };
+  }
+  return { ok: true, name };
+}
+
+async function isFriend(store: ChatApiStore, a: number, b: number): Promise<boolean> {
+  return (await store.getFriendship(a, b))?.status === 'accepted';
+}
+
+async function publishGroups(d: ChatDeps, ids: number[]): Promise<void> {
+  const targets = [...new Set(ids)];
+  if (targets.length > 0) await safePublish(d.hub, { targets, event: { t: 'groups' } });
+}
+
+async function handleGroupsList(d: ChatDeps, me: ChatActorRow): Promise<Response> {
+  const loaded: LoadedGroup[] = [];
+  const team = await d.store.userTeam(me.id);
+  if (team) {
+    const g = await loadGroup(d.store, me.id, { kind: 'team', id: team.id, channel: teamChannel(team.id) });
+    if (g) loaded.push(g);
+  }
+  for (const row of (await d.store.groupsFor(me.id)).slice(0, GROUP_LIST_MAX)) {
+    const g = await loadGroup(d.store, me.id, { kind: 'group', id: row.id, channel: groupChannel(row.id) });
+    if (g) loaded.push(g);
+  }
+  const views: GroupView[] = [];
+  for (const g of loaded) views.push(await groupView(d.store, me.id, g));
+  const order = views.map((v, i) => ({ v, k: v.lastMessage?.createdAt ?? (loaded[i] as LoadedGroup).activityAt, i }));
+  order.sort((x, y) => y.k - x.k || x.i - y.i);
+  return json({ groups: order.map((o) => o.v) });
+}
+
+async function handleGroupCreate(d: ChatDeps, me: ChatActorRow, request: Request): Promise<Response> {
+  const now = d.ctx.now;
+  const b = await readBody(request);
+  if (!b) return json({ error: 'invalid body' }, 400);
+  const name = checkGroupName(b.name);
+  if (!name.ok) return name.response;
+  const rawIds = b.memberIds ?? [];
+  if (!Array.isArray(rawIds) || !rawIds.every((x) => typeof x === 'number' && Number.isSafeInteger(x))) {
+    return json({ error: 'memberIds must be a list of user ids' }, 400);
+  }
+  const memberIds = [...new Set(rawIds as number[])].filter((id) => id !== me.id);
+  if (memberIds.length > GROUP_MAX_MEMBERS - 1) return json({ error: GROUP_FULL_ERROR }, 400);
+  for (const id of memberIds) {
+    if (!(await isFriend(d.store, me.id, id))) return json({ error: GROUP_FRIENDS_ONLY_ERROR }, 400);
+  }
+  const id = await d.store.createGroup({ name: name.name, ownerId: me.id, memberIds, now });
+  const g = await loadGroup(d.store, me.id, { kind: 'group', id, channel: groupChannel(id) });
+  if (!g) return json({ error: 'could not create group' }, 500);
+  await publishGroups(d, [me.id, ...memberIds]);
+  return json({ group: await groupView(d.store, me.id, g) });
+}
+
+async function handleGroupGet(d: ChatDeps, me: ChatActorRow, g: LoadedGroup, url: URL): Promise<Response> {
+  const before = parseId(url.searchParams.get('before'));
+  const messages = await d.store.listChannel(g.ref.channel, me.id, {
+    limit: PAGE_LIMIT,
+    ...(before != null ? { beforeId: before } : {}),
+  });
+  return json({ group: await groupView(d.store, me.id, g), members: g.members, messages });
+}
+
+async function handleGroupPost(d: ChatDeps, me: ChatActorRow, g: LoadedGroup, request: Request): Promise<Response> {
+  const now = d.ctx.now;
+  const b = await readBody(request);
+  const gate = await sendGate(d.store, me, 'group', b?.body, now);
+  if (!gate.ok) return gate.response;
+  const message = await d.store.insertMessage({ channel: g.ref.channel, userId: me.id, body: gate.body, createdAt: now });
+  const exclude = await d.store.blockedPeers(me.id);
+  await safePublish(d.hub, {
+    targets: g.members.map((m) => m.userId),
+    ...(exclude.length > 0 ? { exclude } : {}),
+    event: { t: 'message', message },
+  });
+  return json({ message });
+}
+
+async function handleGroupRead(d: ChatDeps, me: ChatActorRow, g: LoadedGroup, request: Request): Promise<Response> {
+  const b = await readBody(request);
+  const lastId = b?.lastId;
+  if (typeof lastId !== 'number' || !Number.isSafeInteger(lastId) || lastId < 0) {
+    return json({ error: 'lastId must be a message id' }, 400);
+  }
+  await d.store.setRead(me.id, g.ref.channel, lastId);
+  return json({ ok: true });
+}
+
+async function handleGroupRename(d: ChatDeps, me: ChatActorRow, g: LoadedGroup, request: Request): Promise<Response> {
+  if (g.ownerId !== me.id) return json({ error: GROUP_OWNER_ONLY_ERROR }, 403);
+  const b = await readBody(request);
+  const name = checkGroupName(b?.name);
+  if (!name.ok) return name.response;
+  await d.store.renameGroup(g.ref.id, name.name, d.ctx.now);
+  await publishGroups(d, g.members.map((m) => m.userId));
+  return json({ group: await groupView(d.store, me.id, { ...g, name: name.name, activityAt: d.ctx.now }) });
+}
+
+async function handleGroupAdd(d: ChatDeps, me: ChatActorRow, g: LoadedGroup, request: Request): Promise<Response> {
+  if (g.ownerId !== me.id) return json({ error: GROUP_OWNER_ONLY_ERROR }, 403);
+  const b = await readBody(request);
+  const userId = b?.userId;
+  if (typeof userId !== 'number' || !Number.isSafeInteger(userId)) return json({ error: 'userId is required' }, 400);
+  if (!g.members.some((m) => m.userId === userId)) {
+    if (!(await isFriend(d.store, me.id, userId))) return json({ error: GROUP_FRIENDS_ONLY_ERROR }, 400);
+    if (g.members.length >= GROUP_MAX_MEMBERS) return json({ error: GROUP_FULL_ERROR }, 400);
+    await d.store.addGroupMember(g.ref.id, userId, me.id, d.ctx.now);
+    await publishGroups(d, [...g.members.map((m) => m.userId), userId]);
+  }
+  const fresh = await loadGroup(d.store, me.id, g.ref);
+  return json({ group: await groupView(d.store, me.id, fresh ?? g) });
+}
+
+async function handleGroupRemove(d: ChatDeps, me: ChatActorRow, g: LoadedGroup, userId: number): Promise<Response> {
+  if (g.ownerId !== me.id) return json({ error: GROUP_OWNER_ONLY_ERROR }, 403);
+  if (userId === me.id) return json({ error: 'Leave the group instead.' }, 400);
+  if (!g.members.some((m) => m.userId === userId)) return json({ error: 'No such member' }, 404);
+  await d.store.removeGroupMember(g.ref.id, userId);
+  await publishGroups(d, g.members.map((m) => m.userId));
+  const fresh = await loadGroup(d.store, me.id, g.ref);
+  return json({ group: await groupView(d.store, me.id, fresh ?? g) });
+}
+
+/** Owner leaving hands the group to the longest-standing member; the last one out deletes it. */
+async function handleGroupLeave(d: ChatDeps, me: ChatActorRow, g: LoadedGroup): Promise<Response> {
+  const now = d.ctx.now;
+  const rest = g.members.filter((m) => m.userId !== me.id);
+  if (rest.length === 0) {
+    await d.store.deleteGroup(g.ref.id);
+  } else {
+    await d.store.removeGroupMember(g.ref.id, me.id);
+    const heir = rest[0];
+    if (g.ownerId === me.id && heir) await d.store.setGroupOwner(g.ref.id, heir.userId, now);
+  }
+  await publishGroups(d, g.members.map((m) => m.userId));
+  return json({ ok: true });
+}
+
+async function dispatchGroups(
+  d: ChatDeps,
+  me: ChatActorRow,
+  request: Request,
+  url: URL,
+  segs: string[],
+): Promise<Response> {
+  const method = request.method;
+  const want = (m: string, fn: () => Promise<Response>) => (method === m ? fn() : Promise.resolve(methodNotAllowed()));
+  const n = segs.length;
+  if (n === 1) {
+    if (method === 'GET') return handleGroupsList(d, me);
+    if (method === 'POST') return handleGroupCreate(d, me, request);
+    return methodNotAllowed();
+  }
+  const ref = parseGroupChannel(segs[1]);
+  if (!ref) return json(NO_SUCH_GROUP, 404);
+  const g = await loadGroup(d.store, me.id, ref);
+  if (!g) return json(NO_SUCH_GROUP, 404);
+  const [, , c, e, f] = segs;
+
+  if (n === 2) return want('GET', () => handleGroupGet(d, me, g, url));
+  if (n === 3 && c === 'messages') return want('POST', () => handleGroupPost(d, me, g, request));
+  if (n === 3 && c === 'read') return want('POST', () => handleGroupRead(d, me, g, request));
+
+  const manage =
+    (n === 3 && (c === 'rename' || c === 'members' || c === 'leave')) ||
+    (n === 5 && c === 'members' && f === 'remove' && parseId(e) != null);
+  if (!manage) return json({ error: 'not found' }, 404);
+  if (method !== 'POST') return methodNotAllowed();
+  if (ref.kind === 'team') return json({ error: TEAM_CHAT_FIXED_ERROR }, 400);
+  if (c === 'rename') return handleGroupRename(d, me, g, request);
+  if (c === 'leave') return handleGroupLeave(d, me, g);
+  if (n === 3) return handleGroupAdd(d, me, g, request);
+  return handleGroupRemove(d, me, g, parseId(e) as number);
 }
 
 // ---------------------------------------------------------------------------
@@ -709,6 +1021,8 @@ export async function handleChat(request: Request, d: ChatDeps): Promise<Respons
       });
     }
   }
+
+  if (a === 'groups') return dispatchGroups(d, me, request, url, segs);
 
   if (a === 'messages' && n === 3 && c === 'report') {
     const id = parseId(b);

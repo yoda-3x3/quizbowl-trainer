@@ -15,6 +15,8 @@ import type {
   DmPolicy,
   DmThreadView,
   FriendView,
+  GroupMemberView,
+  GroupView,
   ReportReason,
 } from '../../workers/room/chatTypes';
 
@@ -106,6 +108,22 @@ async function postSend<T>(path: string, body: unknown): Promise<SendResult<T>> 
 }
 
 const enc = encodeURIComponent;
+
+/**
+ * Path segment for a group / team channel. The contract spells these routes
+ * with the raw channel (`/api/chat/groups/group:5/...`), so the colon is kept
+ * for those; anything else is percent-encoded whole so it stays one segment.
+ */
+export function groupPath(channel: string): string {
+  const safe = /^(group|team):\d+$/.test(channel) ? channel : enc(channel);
+  return `/api/chat/groups/${safe}`;
+}
+
+export interface GroupBody {
+  group: GroupView;
+  members: GroupMemberView[];
+  messages: ChatMessageView[];
+}
 const before = (id?: number) => (id ? `?before=${id}` : '');
 
 export const chatApi = {
@@ -143,6 +161,22 @@ export const chatApi = {
   unblock: (peerId: number) => postJson<unknown>(`/api/chat/blocks/${enc(String(peerId))}/remove`),
 
   setDmPolicy: (dmPolicy: DmPolicy) => postJson<unknown>('/api/chat/settings', { dmPolicy }),
+
+  groups: () => getJson<{ groups: GroupView[] }>('/api/chat/groups'),
+  createGroup: (name: string, memberIds: number[]) =>
+    postJson<{ group: GroupView }>('/api/chat/groups', { name, memberIds }),
+  group: (channel: string, beforeId?: number) =>
+    getJson<GroupBody>(`${groupPath(channel)}${before(beforeId)}`),
+  sendGroup: (channel: string, body: string) =>
+    postSend<{ message: ChatMessageView }>(`${groupPath(channel)}/messages`, { body }),
+  markGroupRead: (channel: string, lastId: number) =>
+    postJson<unknown>(`${groupPath(channel)}/read`, { lastId }),
+  renameGroup: (channel: string, name: string) => postJson<unknown>(`${groupPath(channel)}/rename`, { name }),
+  addGroupMember: (channel: string, userId: number) =>
+    postJson<unknown>(`${groupPath(channel)}/members`, { userId }),
+  removeGroupMember: (channel: string, userId: number) =>
+    postJson<unknown>(`${groupPath(channel)}/members/${enc(String(userId))}/remove`),
+  leaveGroup: (channel: string) => postJson<unknown>(`${groupPath(channel)}/leave`),
 
   report: (messageId: number, reason: ReportReason, note?: string) =>
     postJson<{ ok: true }>(`/api/chat/messages/${enc(String(messageId))}/report`, {

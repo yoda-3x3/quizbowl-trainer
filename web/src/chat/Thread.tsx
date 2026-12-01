@@ -1,5 +1,6 @@
 /**
  * Shared DM pieces: the thread list rows and a thread (messages + composer).
+ * Group chats live in Group.tsx.
  * Used by the Chat tab's Messages segment and by the bubble's mini-drawer.
  */
 
@@ -30,36 +31,48 @@ export function ThreadList({
   onOpen(t: DmThreadView): void;
   limit?: number;
 }) {
-  const now = Date.now();
   const rows = limit ? threads.slice(0, limit) : threads;
   return (
     <ul className="chat-threads">
-      {rows.map((t) => {
-        const last = t.lastMessage;
-        const preview = last ? `${last.userId === meId ? 'You: ' : ''}${last.body}` : '';
-        return (
-          <li key={t.peerId}>
-            <button
-              type="button"
-              className="chat-thread"
-              onClick={() => onOpen(t)}
-              aria-label={`Conversation with ${t.peerUsername}${t.unread > 0 ? `, ${t.unread} unread` : ''}`}
-            >
-              <Avatar name={t.peerUsername} />
-              <span className="chat-thread__main">
-                <span className="chat-thread__top">
-                  <span className="chat-thread__name">{t.peerUsername}</span>
-                  {t.status === 'request' ? <span className="chat-thread__label">Request sent</span> : null}
-                  {last ? <span className="chat-thread__time">{relativeTime(last.createdAt, now)}</span> : null}
-                </span>
-                <span className="chat-thread__preview">{preview}</span>
-              </span>
-              {t.unread > 0 ? <span className="chat-dot" aria-hidden="true" /> : null}
-            </button>
-          </li>
-        );
-      })}
+      {rows.map((t) => (
+        <li key={t.peerId}>
+          <DmThreadRow thread={t} meId={meId} onOpen={onOpen} />
+        </li>
+      ))}
     </ul>
+  );
+}
+
+/** One DM row (also used by the merged DMs + groups list). */
+export function DmThreadRow({
+  thread: t,
+  meId,
+  onOpen,
+}: {
+  thread: DmThreadView;
+  meId: number | null;
+  onOpen(t: DmThreadView): void;
+}) {
+  const last = t.lastMessage;
+  const preview = last ? `${last.userId === meId ? 'You: ' : ''}${last.body}` : '';
+  return (
+    <button
+      type="button"
+      className="chat-thread"
+      onClick={() => onOpen(t)}
+      aria-label={`Conversation with ${t.peerUsername}${t.unread > 0 ? `, ${t.unread} unread` : ''}`}
+    >
+      <Avatar name={t.peerUsername} />
+      <span className="chat-thread__main">
+        <span className="chat-thread__top">
+          <span className="chat-thread__name">{t.peerUsername}</span>
+          {t.status === 'request' ? <span className="chat-thread__label">Request sent</span> : null}
+          {last ? <span className="chat-thread__time">{relativeTime(last.createdAt, Date.now())}</span> : null}
+        </span>
+        <span className="chat-thread__preview">{preview}</span>
+      </span>
+      {t.unread > 0 ? <span className="chat-dot" aria-hidden="true" /> : null}
+    </button>
   );
 }
 

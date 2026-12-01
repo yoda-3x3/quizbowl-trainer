@@ -10,6 +10,7 @@ import {
   reasonText,
   type ChatActor,
 } from '../chatPolicy';
+import { TOS_VERSION } from '../terms';
 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60 * 1000;
@@ -20,6 +21,7 @@ const actor = (over: Partial<ChatActor> = {}): ChatActor => ({
   role: 'user',
   createdAt: NOW - 10 * DAY,
   chatMutedUntil: null,
+  tosVersion: TOS_VERSION,
   ...over,
 });
 

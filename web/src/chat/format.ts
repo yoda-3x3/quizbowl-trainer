@@ -10,6 +10,13 @@ import type { ChatRejectReason, GateResult } from '../../workers/room/chatTypes'
 
 export const LOCKED_TEXT = 'Chat opens after this question';
 export const SIGNED_OUT_TEXT = 'Sign in to chat';
+/** Shown for reason 'terms'; the composer pairs it with a "Review & accept" button. */
+export const TERMS_TEXT = 'Accept the updated Terms of Service to chat.';
+
+/** True when a composer note / error is the Terms refusal. */
+export function isTermsText(text: string | null | undefined): boolean {
+  return text === TERMS_TEXT;
+}
 
 /** Text for a refusal reason (REST ChatRejection, room chatRejected, or a gate). */
 export function rejectionText(
@@ -18,6 +25,7 @@ export function rejectionText(
 ): string {
   if (r.reason === 'locked') return LOCKED_TEXT;
   if (r.reason === 'signed_out') return SIGNED_OUT_TEXT;
+  if (r.reason === 'terms') return TERMS_TEXT;
   return reasonText(r.reason as ChatRefusalReason, r.until ?? undefined, now);
 }
 
@@ -55,4 +63,9 @@ export function dmPeer(channel: string, meId: number): number | null {
   if (a === meId) return b;
   if (b === meId) return a;
   return null;
+}
+
+/** `group:<id>` or `team:<id>`: a group chat or a team chat. */
+export function isGroupChannel(channel: string): boolean {
+  return /^(group|team):\d+$/.test(channel);
 }

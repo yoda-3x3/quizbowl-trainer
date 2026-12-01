@@ -15,8 +15,9 @@ import {
   type RoomState,
 } from '../engine';
 import type { ChatActorRow, ChatMessageView, ChatStore } from '../chatTypes';
-import { roomChannel } from '../chatTypes';
+import { roomChannel, roomSideChannel } from '../chatTypes';
 import { ACCOUNT_AGE_GATE_MS } from '../chatPolicy';
+import { TOS_VERSION } from '../terms';
 import {
   BOT_CHAT_DELAY_MAX_MS,
   BOT_CHAT_DELAY_MIN_MS,
@@ -32,6 +33,7 @@ import {
   queueBotLine,
   sendRoomChat,
   setChatLock,
+  sideChatRecipients,
   takeDueBotLine,
 } from '../roomChat';
 import { buildSchedule } from '../../../src/engine/pacing';
@@ -67,7 +69,15 @@ function ask(s: RoomState, now: number, id = 'q1'): Outcome {
 }
 
 function actor(id: number, over: Partial<ChatActorRow> = {}): ChatActorRow {
-  return { id, username: `user${id}`, role: 'user', createdAt: OLD, chatMutedUntil: null, ...over };
+  return {
+    id,
+    username: `user${id}`,
+    role: 'user',
+    createdAt: OLD,
+    chatMutedUntil: null,
+    tosVersion: TOS_VERSION,
+    ...over,
+  };
 }
 
 interface StoredMessage extends ChatMessageView {
@@ -595,5 +605,112 @@ describe('bot chatter', () => {
   it('a missed roll fires nothing', () => {
     const s = botMatch();
     expect(playQuestion(s, T0, 'h', 1, true, never)).toEqual([]);
+  });
+});
+
+describe('terms gate', () => {
+  it('refuses room and side chat until the current Terms are accepted, before the mute and the lock', async () => {
+    const s = matchRoom();
+    join(s, 'p1', 'A', T0, 'a', 1);
+    ask(s, T0);
+    const store = fakeStore([
+      actor(1, { tosVersion: null, chatMutedUntil: T0 + 1000 }),
+      actor(2, { tosVersion: '2000-01-01' }),
+    ]);
+    for (const userId of [1, 2]) {
+      const room = await sendRoomChat({ store, s, userId, body: 'hi', now: T0 + 10 });
+      expect(room).toEqual({ ok: false, reply: { t: 'chatRejected', reason: 'terms' } });
+      const side = await sendRoomChat({ store, s, userId, body: 'hi', now: T0 + 10, side: 'a' });
+      expect(side).toEqual({ ok: false, reply: { t: 'chatRejected', reason: 'terms', side: 'a' } });
+    }
+    expect(store.messages).toHaveLength(0);
+  });
+});
+
+describe('room side channel', () => {
+  it('persists to room:<CODE>:<side> with the account username', async () => {
+    const s = matchRoom();
+    join(s, 'p1', 'Alias', T0, 'b', 1);
+    const store = fakeStore([actor(1, { username: 'realname' })]);
+    const res = await sendRoomChat({ store, s, userId: 1, body: 'go left', now: T0, side: 'b' });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.message.channel).toBe(roomSideChannel('MTCH', 'b'));
+      expect(res.message.channel).toBe('room:MTCH:b');
+      expect(res.message.username).toBe('realname');
+    }
+  });
+
+  it('shares the room lock, and rejections carry the side', async () => {
+    const s = matchRoom();
+    join(s, 'p1', 'A', T0, 'a', 1);
+    ask(s, T0);
+    const store = fakeStore([actor(1)]);
+    const r = await sendRoomChat({ store, s, userId: 1, body: 'psst', now: T0 + 10, side: 'a' });
+    expect(r).toEqual({ ok: false, reply: { t: 'chatRejected', reason: 'locked', side: 'a' } });
+    const guest = await sendRoomChat({ store, s, userId: undefined, body: 'psst', now: T0 + 10, side: 'a' });
+    expect(guest).toEqual({ ok: false, reply: { t: 'chatRejected', reason: 'signed_out', side: 'a' } });
+    expect(store.messages).toHaveLength(0);
+  });
+
+  it('runs the same filter and rate limit as room chat (shared across channels)', async () => {
+    const s = casualRoom();
+    const store = fakeStore([actor(1)]);
+    for (let i = 0; i < 5; i++) {
+      const ok = await sendRoomChat({ store, s, userId: 1, body: `m${i}`, now: T0 + i, side: i % 2 ? 'a' : undefined });
+      expect(ok.ok).toBe(true);
+    }
+    const limited = await sendRoomChat({ store, s, userId: 1, body: 'one more', now: T0 + 10, side: 'a' });
+    expect(!limited.ok && limited.reply.reason).toBe('rate_limited');
+    const empty = await sendRoomChat({ store, s, userId: 1, body: '  ', now: T0 + 20_000, side: 'a' });
+    expect(!empty.ok && empty.reply.reason).toBe('empty');
+  });
+
+  it('delivers only to sockets on that side, still block-filtered', () => {
+    const viewers = [
+      { key: 'sender', userId: 1, side: 'a' as const },
+      { key: 'teammate', userId: 2, side: 'a' as const },
+      { key: 'blockedTeammate', userId: 3, side: 'a' as const, blocked: new Set([1]) },
+      { key: 'opponent', userId: 4, side: 'b' as const },
+      { key: 'spectator', userId: 5 },
+      { key: 'guestOnA', side: 'a' as const },
+    ];
+    expect(sideChatRecipients(viewers, 'a', 1, new Set())).toEqual(['sender', 'teammate', 'guestOnA']);
+    expect(sideChatRecipients(viewers, 'a', 1, new Set([2]))).toEqual(['sender', 'guestOnA']);
+    expect(sideChatRecipients(viewers, 'b', 4, new Set())).toEqual(['opponent']);
+  });
+
+  it('sends side history on join only for a socket with a side, block-filtered', async () => {
+    const store = fakeStore([actor(1), actor(2), actor(3)], [[1, 3]]);
+    await store.insertMessage({ channel: 'room:ABCD:a', userId: 2, body: 'team a', createdAt: T0 - 1000 });
+    await store.insertMessage({ channel: 'room:ABCD:a', userId: 3, body: 'blocked on a', createdAt: T0 - 900 });
+    await store.insertMessage({ channel: 'room:ABCD:b', userId: 2, body: 'team b', createdAt: T0 - 800 });
+    await store.insertMessage({ channel: 'room:ABCD', userId: 2, body: 'everyone', createdAt: T0 - 700 });
+
+    const onA = await loadJoinChat(store, 'ABCD', 1, T0, 'a');
+    expect(onA.history.map((m) => m.body)).toEqual(['everyone']);
+    expect(onA.sideHistory?.map((m) => m.body)).toEqual(['team a']);
+
+    const onB = await loadJoinChat(store, 'ABCD', 1, T0, 'b');
+    expect(onB.sideHistory?.map((m) => m.body)).toEqual(['team b']);
+
+    const noSide = await loadJoinChat(store, 'ABCD', 1, T0);
+    expect(noSide.sideHistory).toBeNull();
+  });
+
+  it('bot lines only ever go to the main room channel', () => {
+    // queueBotLine / takeDueBotLine carry no channel: room.ts posts them to
+    // roomChannel(code). The side channel is reachable only via sendRoomChat
+    // with a human socket's account.
+    const s = botMatch();
+    const line = queueBotLine(
+      s,
+      { botPlayerId: 'bot', botUserId: 900, moment: 'match_start' },
+      'gl',
+      T0,
+      always,
+    );
+    expect(line).not.toBeNull();
+    expect(Object.keys(line ?? {})).not.toContain('channel');
   });
 });

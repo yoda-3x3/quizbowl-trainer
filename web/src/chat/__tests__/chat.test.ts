@@ -38,7 +38,8 @@ function me(over: Partial<ChatMe> = {}): ChatMe {
     dmPolicy: 'everyone',
     mutedUntil: null,
     canPost: { lobby: { ok: true }, room: { ok: true }, dm: { ok: true } },
-    unread: { dms: 0, requests: 0 },
+    unread: { dms: 0, requests: 0, groups: 0 },
+    team: null,
     ...over,
   };
 }
@@ -114,7 +115,7 @@ describe('unread counts', () => {
   });
 
   it('badge = unread DMs + pending requests (fetched list wins over ChatMe)', () => {
-    const base = signedIn({ me: me({ unread: { dms: 3, requests: 4 } }) });
+    const base = signedIn({ me: me({ unread: { dms: 3, requests: 4, groups: 0 } }) });
     expect(requestCount(base)).toBe(4);
     expect(badgeCount(base)).toBe(7);
     const fetched = chatReducer(base, {
@@ -129,7 +130,7 @@ describe('unread counts', () => {
 
   it('marking a thread read lowers the DM count by its unread', () => {
     const state = signedIn({
-      me: me({ unread: { dms: 5, requests: 0 } }),
+      me: me({ unread: { dms: 5, requests: 0, groups: 0 } }),
       threads: [thread(PEER, { unread: 2 }), thread(OTHER, { unread: 3 })],
     });
     const next = chatReducer(state, { type: 'read', peerId: PEER });

@@ -61,7 +61,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     tab: 'chat',
     targets: [tabTarget('chat')],
     title: 'Chat',
-    body: 'Talk in the lobby, message friends, and chat inside rooms and matches (chat pauses while a question is read). Tap ⋯ on any message to report or block someone.',
+    body: 'Talk in the lobby, message friends, start group chats, and talk with your team in its team chat. You can chat inside rooms and matches too (chat pauses while a question is read). Tap ⋯ on any message to report or block someone.',
   },
   {
     id: 'quickplay',

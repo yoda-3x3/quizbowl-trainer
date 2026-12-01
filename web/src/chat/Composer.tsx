@@ -2,15 +2,33 @@
  * Chat composer: a textarea that grows from one to four lines, Enter sends
  * and Shift+Enter breaks the line, a counter past 400 characters (hard cap
  * 500), and the reason text whenever sending is closed. Server refusals
- * show inline underneath.
+ * show inline underneath. A Terms refusal (reason 'terms', as a closed gate
+ * or a refused send) adds a "Review & accept" button next to its text.
  */
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { MAX_CHAT_LEN } from '../../workers/room/chatFilter';
 import { Button } from '../ui';
+import { isTermsText } from './format';
+import TermsAcceptButton from './TermsNotice';
 
 const COUNTER_FROM = 400;
 const MAX_LINES = 4;
+
+export interface ComposerNotice {
+  /** Why sending is closed, or null when open. */
+  note: string | null;
+  /** The refusal to show under an open composer. */
+  error: string | null;
+  /** The shown text is the Terms refusal: offer "Review & accept". */
+  terms: boolean;
+}
+
+/** What the composer shows under the input, from its gate and last refusal. */
+export function composerNotice(disabledReason: string | null, error: string | null): ComposerNotice {
+  if (disabledReason !== null) return { note: disabledReason, error: null, terms: isTermsText(disabledReason) };
+  return { note: null, error, terms: isTermsText(error) };
+}
 
 export default function Composer({
   onSend,
@@ -76,7 +94,7 @@ export default function Composer({
     }
   };
 
-  const shownError = localError ?? error;
+  const notice = composerNotice(disabledReason, localError ?? error);
 
   return (
     <div className="chat-composer">
@@ -106,10 +124,16 @@ export default function Composer({
           {draft.length}/{MAX_CHAT_LEN}
         </span>
       ) : null}
-      {closed ? <p className="chat-composer__note">{disabledReason}</p> : null}
-      {!closed && shownError ? (
+      {notice.note !== null ? (
+        <p className="chat-composer__note">
+          {notice.note}
+          {notice.terms ? <TermsAcceptButton /> : null}
+        </p>
+      ) : null}
+      {notice.error ? (
         <p className="chat-composer__error" role="alert">
-          {shownError}
+          {notice.error}
+          {notice.terms ? <TermsAcceptButton /> : null}
         </p>
       ) : null}
     </div>

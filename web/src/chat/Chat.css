@@ -718,3 +718,49 @@
   width: 16px;
   height: 16px;
 }
+
+/* Group chats: stacked initial avatar, the "Team" tag, the friend picker. */
+.chat-avatar-stack {
+  flex: none;
+  position: relative;
+  width: 32px;
+  height: 32px;
+}
+.chat-avatar-stack .chat-avatar {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+.chat-avatar--back {
+  top: 0;
+  right: 0;
+  opacity: 0.6;
+}
+.chat-avatar--front {
+  bottom: 0;
+  left: 0;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.chat-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.chat-picklist {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.chat-picklist .chat-person {
+  cursor: pointer;
+}
+.chat-picklist input {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+}

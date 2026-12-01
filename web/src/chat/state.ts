@@ -13,10 +13,12 @@ import type {
   ChatMessageView,
   DmPolicy,
   DmThreadView,
+  GroupMemberView,
+  GroupView,
   HubEvent,
 } from '../../workers/room/chatTypes';
 import type { FriendsBody, PeerRef, RequestsBody } from './api';
-import { dmPeer } from './format';
+import { dmPeer, isGroupChannel } from './format';
 
 /** Page size of every chat history endpoint. */
 export const PAGE_SIZE = 50;
@@ -39,6 +41,15 @@ export interface ChatState {
   friends: FriendsBody | null;
   requests: RequestsBody | null;
   blocks: PeerRef[] | null;
+  /** My group chats + team chat (GET /api/chat/groups). null = not loaded yet. */
+  groups: GroupView[] | null;
+  /** channel -> loaded messages, oldest -> newest. */
+  groupMsgs: Record<string, ChatMessageView[]>;
+  groupHasMore: Record<string, boolean>;
+  /** channel -> members, from the group detail endpoint. */
+  groupMembers: Record<string, GroupMemberView[]>;
+  /** The group / team chat currently on screen (its arrivals are read on sight). */
+  activeGroup: string | null;
 }
 
 export const initialChatState: ChatState = {
@@ -53,6 +64,11 @@ export const initialChatState: ChatState = {
   friends: null,
   requests: null,
   blocks: null,
+  groups: null,
+  groupMsgs: {},
+  groupHasMore: {},
+  groupMembers: {},
+  activeGroup: null,
 };
 
 export type ChatAction =
@@ -72,7 +88,22 @@ export type ChatAction =
   | { type: 'active'; peerId: number | null }
   | { type: 'read'; peerId: number }
   | { type: 'lobbySeen'; id: number }
-  | { type: 'dmPolicy'; dmPolicy: DmPolicy };
+  | { type: 'dmPolicy'; dmPolicy: DmPolicy }
+  | { type: 'groups'; groups: GroupView[] }
+  | {
+      type: 'group';
+      channel: string;
+      group: GroupView;
+      members: GroupMemberView[];
+      messages: ChatMessageView[];
+      older: boolean;
+    }
+  /** A group's detail changed (rename, add, remove) without new messages. */
+  | { type: 'groupInfo'; channel: string; group?: GroupView; members?: GroupMemberView[] }
+  /** I left, was removed, or the chat is gone (404). */
+  | { type: 'groupGone'; channel: string }
+  | { type: 'groupActive'; channel: string | null }
+  | { type: 'groupRead'; channel: string };
 
 /** Appends without duplicating ids, keeps id order, trims the oldest. */
 export function mergeMessages(
@@ -112,6 +143,45 @@ function upsertThreadMessage(
   return [next, ...threads.slice(0, idx), ...threads.slice(idx + 1)];
 }
 
+/** Moves a group row to the top with `message` as its newest, adding unread. */
+function upsertGroupMessage(
+  groups: GroupView[],
+  channel: string,
+  message: ChatMessageView,
+  addUnread: number,
+): GroupView[] {
+  const idx = groups.findIndex((g) => g.channel === channel);
+  if (idx < 0) return groups;
+  const g = groups[idx]!;
+  const newer = !g.lastMessage || message.id >= g.lastMessage.id;
+  const next: GroupView = {
+    ...g,
+    lastMessage: newer ? message : g.lastMessage,
+    unread: g.unread + addUnread,
+  };
+  return [next, ...groups.slice(0, idx), ...groups.slice(idx + 1)];
+}
+
+function withUnreadGroups(me: ChatMe | null, delta: number): ChatMe | null {
+  if (!me || delta === 0) return me;
+  return { ...me, unread: { ...me.unread, groups: Math.max(0, (me.unread.groups ?? 0) + delta) } };
+}
+
+function applyGroupMessage(state: ChatState, m: ChatMessageView): ChatState {
+  const me = state.me;
+  const mine = me !== null && m.userId === me.userId;
+  const known = state.groups?.some((g) => g.channel === m.channel) ?? false;
+  const seenNow = state.activeGroup === m.channel;
+  const addUnread = !mine && known && !seenNow ? 1 : 0;
+  const loaded = state.groupMsgs[m.channel];
+  return {
+    ...state,
+    groupMsgs: loaded ? { ...state.groupMsgs, [m.channel]: mergeMessages(loaded, [m]) } : state.groupMsgs,
+    groups: state.groups ? upsertGroupMessage(state.groups, m.channel, m, addUnread) : null,
+    me: withUnreadGroups(me, addUnread),
+  };
+}
+
 function applyHub(state: ChatState, event: HubEvent, now: number): ChatState {
   switch (event.t) {
     case 'message': {
@@ -121,6 +191,7 @@ function applyHub(state: ChatState, event: HubEvent, now: number): ChatState {
         if (state.lobby === null) return state;
         return { ...state, lobby: mergeMessages(state.lobby, [m]) };
       }
+      if (isGroupChannel(m.channel)) return applyGroupMessage(state, m);
       const me = state.me;
       if (!me) return state;
       const peer = dmPeer(m.channel, me.userId);
@@ -142,6 +213,21 @@ function applyHub(state: ChatState, event: HubEvent, now: number): ChatState {
     case 'deleted': {
       if (event.channel === 'lobby') {
         return state.lobby ? { ...state, lobby: withoutId(state.lobby, event.messageId) } : state;
+      }
+      if (isGroupChannel(event.channel)) {
+        const ch = event.channel;
+        const remaining = state.groupMsgs[ch] ? withoutId(state.groupMsgs[ch]!, event.messageId) : undefined;
+        return {
+          ...state,
+          groupMsgs: remaining ? { ...state.groupMsgs, [ch]: remaining } : state.groupMsgs,
+          groups: state.groups
+            ? state.groups.map((g) =>
+                g.channel === ch && g.lastMessage?.id === event.messageId
+                  ? { ...g, lastMessage: remaining?.[remaining.length - 1] ?? null }
+                  : g,
+              )
+            : null,
+        };
       }
       const me = state.me;
       const peer = me ? dmPeer(event.channel, me.userId) : null;
@@ -252,6 +338,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       if (m.channel === 'lobby') {
         return state.lobby ? { ...state, lobby: mergeMessages(state.lobby, [m]) } : state;
       }
+      if (isGroupChannel(m.channel)) {
+        return {
+          ...state,
+          groupMsgs: { ...state.groupMsgs, [m.channel]: mergeMessages(state.groupMsgs[m.channel] ?? [], [m]) },
+          groups: state.groups ? upsertGroupMessage(state.groups, m.channel, m, 0) : null,
+        };
+      }
       const me = state.me;
       const peer = action.thread?.peerId ?? (me ? dmPeer(m.channel, me.userId) : null);
       if (peer === null) return state;
@@ -272,8 +365,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const id = action.peer.userId;
       const dms = { ...state.dms };
       delete dms[id];
+      const groupMsgs: Record<string, ChatMessageView[]> = {};
+      for (const [ch, list] of Object.entries(state.groupMsgs)) {
+        groupMsgs[ch] = list.filter((m) => m.userId !== id);
+      }
       return {
         ...state,
+        groupMsgs,
         blocks: [...(state.blocks ?? []).filter((b) => b.userId !== id), action.peer],
         lobby: state.lobby ? state.lobby.filter((m) => m.userId !== id) : null,
         dms,
@@ -315,6 +413,74 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return action.id > state.lobbySeen ? { ...state, lobbySeen: action.id } : state;
     case 'dmPolicy':
       return state.me ? { ...state, me: { ...state.me, dmPolicy: action.dmPolicy } } : state;
+    case 'groups':
+      return { ...state, groups: action.groups };
+    case 'group': {
+      const ch = action.channel;
+      const existing = state.groupMsgs[ch] ?? [];
+      const groups = state.groups
+        ? state.groups.some((g) => g.channel === ch)
+          ? state.groups.map((g) => (g.channel === ch ? { ...action.group, unread: g.unread } : g))
+          : [action.group, ...state.groups]
+        : state.groups;
+      return {
+        ...state,
+        groups,
+        groupMembers: { ...state.groupMembers, [ch]: action.members },
+        groupMsgs: { ...state.groupMsgs, [ch]: mergeMessages(existing, action.messages) },
+        groupHasMore: {
+          ...state.groupHasMore,
+          [ch]:
+            action.older || !state.groupMsgs[ch]
+              ? action.messages.length >= PAGE_SIZE
+              : state.groupHasMore[ch] ?? false,
+        },
+      };
+    }
+    case 'groupInfo': {
+      const ch = action.channel;
+      const members = action.members;
+      const groups = state.groups
+        ? state.groups.map((g) => {
+            if (g.channel !== ch) return g;
+            const base = action.group ? { ...action.group, unread: g.unread, lastMessage: g.lastMessage } : g;
+            return members ? { ...base, memberCount: members.length } : base;
+          })
+        : null;
+      return {
+        ...state,
+        groups,
+        groupMembers: members ? { ...state.groupMembers, [ch]: members } : state.groupMembers,
+      };
+    }
+    case 'groupGone': {
+      const ch = action.channel;
+      const was = state.groups?.find((g) => g.channel === ch)?.unread ?? 0;
+      const groupMsgs = { ...state.groupMsgs };
+      delete groupMsgs[ch];
+      const groupMembers = { ...state.groupMembers };
+      delete groupMembers[ch];
+      return {
+        ...state,
+        groups: state.groups ? state.groups.filter((g) => g.channel !== ch) : null,
+        groupMsgs,
+        groupMembers,
+        me: withUnreadGroups(state.me, -was),
+      };
+    }
+    case 'groupActive':
+      return { ...state, activeGroup: action.channel };
+    case 'groupRead': {
+      const was = state.groups?.find((g) => g.channel === action.channel)?.unread ?? 0;
+      if (was === 0) return state;
+      return {
+        ...state,
+        groups: state.groups
+          ? state.groups.map((g) => (g.channel === action.channel ? { ...g, unread: 0 } : g))
+          : null,
+        me: withUnreadGroups(state.me, -was),
+      };
+    }
   }
 }
 
@@ -343,9 +509,65 @@ export function dmUnread(state: ChatState): number {
   return state.me?.unread.dms ?? 0;
 }
 
-/** The number on the Chat tab and the floating bubble: unread DMs + requests. */
+/** Unread messages across my group chats and team chat (ChatMe.unread.groups). */
+export function groupUnread(state: ChatState): number {
+  return state.me?.unread.groups ?? 0;
+}
+
+/** The number on the Chat tab and the floating bubble: unread DMs + groups + requests. */
 export function badgeCount(state: ChatState): number {
-  return dmUnread(state) + requestCount(state);
+  return dmUnread(state) + groupUnread(state) + requestCount(state);
+}
+
+/** One row of the Messages list: a DM thread or a group / team chat. */
+export type ConversationRow =
+  | { kind: 'dm'; key: string; at: number; thread: DmThreadView }
+  | { kind: 'group'; key: string; at: number; group: GroupView; pinned: boolean };
+
+/**
+ * DMs and group chats merged by most recent activity (newest first), with my
+ * team chat pinned on top when ChatMe.team is set. A team chat the list does
+ * not have yet (groups still loading) is stood in for from ChatMe.team, with
+ * memberCount 0 (the row hides a zero count). Team rows for any other team
+ * (a stale list after a team change) are dropped once ChatMe is known.
+ * Conversations with no messages sort last, keeping their server order.
+ */
+export function conversationRows(
+  threads: DmThreadView[] | null,
+  groups: GroupView[] | null,
+  me: Pick<ChatMe, 'team'> | null,
+): ConversationRow[] {
+  const team = me?.team ?? null;
+  let pinned: ConversationRow | null = null;
+  const rest: ConversationRow[] = [];
+  for (const g of groups ?? []) {
+    if (g.kind === 'team') {
+      if (me && (!team || g.id !== team.id)) continue;
+      if (pinned) continue;
+      pinned = { kind: 'group', key: g.channel, at: g.lastMessage?.createdAt ?? 0, group: g, pinned: true };
+      continue;
+    }
+    rest.push({ kind: 'group', key: g.channel, at: g.lastMessage?.createdAt ?? 0, group: g, pinned: false });
+  }
+  if (!pinned && team) {
+    const g: GroupView = {
+      channel: `team:${team.id}`,
+      kind: 'team',
+      id: team.id,
+      name: team.name,
+      ownerId: null,
+      memberCount: 0,
+      lastMessage: null,
+      unread: 0,
+    };
+    pinned = { kind: 'group', key: g.channel, at: 0, group: g, pinned: true };
+  }
+  for (const t of threads ?? []) {
+    rest.push({ kind: 'dm', key: `dm:${t.peerId}`, at: t.lastMessage?.createdAt ?? 0, thread: t });
+  }
+  // Array.prototype.sort is stable, so ties keep their incoming order.
+  rest.sort((a, b) => b.at - a.at);
+  return pinned ? [pinned, ...rest] : rest;
 }
 
 /** Drops messages from users in a block relation (belt and braces over the server). */

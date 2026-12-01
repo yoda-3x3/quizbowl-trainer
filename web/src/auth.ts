@@ -34,6 +34,10 @@ export function hasAcceptedTerms(user: Pick<AuthUser, 'tosVersion'> | null | und
 export interface SignUpTerms {
   acceptTerms: boolean;
   birthYear: number;
+  /** Optional approved team to join (see src/teams.ts). */
+  teamId?: number;
+  /** Optional "My team isn't listed" request; never sent with `teamId`. */
+  teamRequest?: { name: string; city?: string; region?: string };
 }
 
 export interface AuthState {
@@ -165,6 +169,8 @@ export async function signUp(
       password,
       acceptTerms: terms.acceptTerms,
       birthYear: terms.birthYear,
+      ...(terms.teamId !== undefined ? { teamId: terms.teamId } : {}),
+      ...(terms.teamRequest ? { teamRequest: terms.teamRequest } : {}),
     });
     if (!res.ok) {
       const error = await parseErrorBody(res);

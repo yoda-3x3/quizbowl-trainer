@@ -388,3 +388,17 @@ npx wrangler dev --local --port <free port> --persist-to .wrangler/state-e2e   #
 QB_API_TARGET=http://127.0.0.1:<that port> npm run dev
 ```
 The first account on a fresh DB becomes admin. New accounts can't post in the lobby or rooms for 24h. To test that locally, backdate them with `wrangler d1 execute ... --command "UPDATE users SET created_at = created_at - 3*86400000 WHERE id = ..."`.
+
+## Teams, group chats and the Terms gate
+
+**Teams.** Players can pick a team (school or club) at signup or later in Settings. One team per person, and it's optional. "My team isn't listed" creates a `teams` row with `status = 'pending'` plus `users.team_request_id`. The admin dashboard's **Teams** tab can approve it, reject it, merge it into an existing team, or rename an approved team. The picker only lists approved teams. Team names, cities and regions go through `chatFilter`. Teams are public: they show on profiles and the leaderboard.
+- Code: `workers/room/teams.ts` + `teamCore.ts` (API), `src/teams.ts` + `src/TeamPicker.tsx` (client), `src/screens/admin/Teams.tsx`. Migration `0015_teams_groups.sql`.
+- **Bots:** 101 of the 126 bots are on 25 clearly fictional high schools (2–7 each). The rest have no team, like plenty of humans. Generated from `workers/room/botTeams.ts` into `0016_bot_teams.sql` with `npx vite-node scripts/gen-bot-teams.ts`. These teams are ordinary approved teams: they appear in the picker, and every team code path is the same for bots and humans.
+
+**Group chats** (`/api/chat/groups*`, channel `group:<id>`): the creator is the owner, groups hold up to 12 people, and you can only add **friends**. Bots never accept friend requests, so they can never be added. The owner can rename, add and remove members; anyone can leave. When the owner leaves, ownership passes to the longest-standing member, and the last person out deletes the group. Groups follow DM rules (no 24h gate) plus the filter, rate limits, blocks, reports and admin browsing. Retention is 90 days.
+
+**Team chat** (channel `team:<id>`): built in for every approved team. Its members are whoever has `users.team_id = id`, bots included, though bots never post. It's pinned at the top of Messages.
+
+**In-match team channel** (`room:<CODE>:<side>`): in bracket matches, a Room | Team toggle (shown when your side has 2+ players) sends `{t:'teamChat'}` only to your side's sockets. It's closed while a question is read, same as room chat.
+
+**Terms gate:** every post on every surface, and every friend request, needs `users.tos_version === TOS_VERSION`. Otherwise it's refused with reason `terms` ("Accept the updated Terms of Service to chat."), and the composer offers "Review & accept". Bots are exempt.

@@ -126,6 +126,12 @@ export type ClientMessage =
   | { t: 'ping'; sent: number }
   /** Room chat. Sender identity comes from the session, never the client. */
   | { t: 'chat'; body: string }
+  /**
+   * Side-only team chat (channel room:<CODE>:<side>) for a player who has a
+   * side. Same lock and send pipeline as room chat; refusals come back as
+   * `chatRejected` with `side` set.
+   */
+  | { t: 'teamChat'; body: string }
   /** Host only, casual rooms only. */
   | { t: 'chatLock'; lockDuringQuestions: boolean };
 
@@ -161,9 +167,17 @@ export type ServerMessage =
   /** Recent room chat (last hour, max 50), sent right after `welcome`. */
   | { t: 'chatHistory'; messages: ChatMessageView[] }
   | { t: 'chat'; message: ChatMessageView }
+  /** Removes a message from room chat or a side channel, whichever has it. */
   | { t: 'chatDeleted'; messageId: number }
-  /** Only to the sender whose `chat` was refused. */
-  | { t: 'chatRejected'; reason: ChatRejectReason; until?: number; retryAfterMs?: number };
+  /**
+   * Only to the sender whose `chat` (no `side`) or `teamChat` (`side` set to
+   * the sender's side) was refused.
+   */
+  | { t: 'chatRejected'; reason: ChatRejectReason; until?: number; retryAfterMs?: number; side?: Side }
+  /** Side channel history (last hour, max 50), after `chatHistory`, only to sockets with a side. */
+  | { t: 'teamChatHistory'; side: Side; messages: ChatMessageView[] }
+  /** A side channel message, only to sockets on that side. */
+  | { t: 'teamChat'; side: Side; message: ChatMessageView };
 
 /** Serialize a question for the wire, dropping anything that spoils it. */
 export function toRoomQuestion(

@@ -54,6 +54,8 @@
  *   POST /api/contact                      -> send a Contact & feedback message (signed in or out)
  *   GET  /api/admin/contact?state=open|resolved -> contact inbox (admin-only)
  *   POST /api/admin/contact/:id/resolve    -> mark a contact message resolved (admin-only)
+ *   *    /api/teams, /api/teams/*          -> team list, my team, team requests (teams.ts)
+ *   *    /api/admin/teams[/*]              -> team review: approve/reject/merge/rename (teams.ts, admin-only)
  *
  * A room code maps to a Durable Object by name, so every client using the same
  * code reaches the same instance no matter which edge location they hit.
@@ -81,6 +83,7 @@ import { d1ChatStore } from './chatStore';
 import type { HubPublish, HubPublisher } from './chatTypes';
 import { maybePostLobbyBotLine } from './botLobby';
 import { d1ContactStore, handleAdminContact, handleContact } from './contact';
+import { d1TeamStore, handleAdminTeams, handleTeams, type TeamDeps } from './teams';
 
 export { Room, ChatHub };
 
@@ -261,6 +264,15 @@ function chatDepsFor(request: Request, env: Env): ChatDeps {
   };
 }
 
+function teamDepsFor(request: Request, env: Env): TeamDeps {
+  return {
+    auth: d1Store(env.DB),
+    store: d1TeamStore(env.DB),
+    hub: hubFor(env),
+    ctx: contextFrom(request),
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -304,6 +316,19 @@ export default {
     // which answers every /api/admin/* path itself.
     if (url.pathname.startsWith('/api/admin/chat/')) {
       const response = await handleChatAdmin(request, chatDepsFor(request, env));
+      if (response) return response;
+    }
+
+    // Teams: the public list, my team, team requests (teams.ts).
+    if (url.pathname === '/api/teams' || url.pathname.startsWith('/api/teams/')) {
+      const response = await handleTeams(request, teamDepsFor(request, env));
+      if (response) return response;
+    }
+
+    // Team review, ahead of the generic handleAdmin dispatch (which answers
+    // every /api/admin/* path itself).
+    if (url.pathname === '/api/admin/teams' || url.pathname.startsWith('/api/admin/teams/')) {
+      const response = await handleAdminTeams(request, teamDepsFor(request, env));
       if (response) return response;
     }
 

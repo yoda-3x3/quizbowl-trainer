@@ -1,0 +1,25 @@
+/* Leaderboard rows: name with an optional team line under it. The wrapper
+   takes the flexible slot that .leaderboard__name used to own, so the badge
+   and ELO keep their widths and nothing overflows at 390px. */
+
+.leaderboard__who {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.leaderboard__who .leaderboard__name {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.leaderboard__team {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

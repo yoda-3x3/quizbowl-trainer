@@ -15,6 +15,7 @@
  */
 
 import { requireUser, type AuthStore, type RequestContext } from './auth';
+import type { TeamRef } from './chatTypes';
 
 // ---------------------------------------------------------------------------
 // ELO
@@ -30,6 +31,8 @@ export interface RatingRow {
   wins: number;
   losses: number;
   updatedAt: number;
+  /** The player's approved team; filled by the leaderboard listings only. */
+  team?: TeamRef | null;
 }
 
 /**
@@ -70,6 +73,11 @@ function rowToRating(row: Record<string, unknown>): RatingRow {
   };
 }
 
+/** Team columns joined onto a leaderboard row (team_id / team_name). */
+function teamOfRow(row: Record<string, unknown>): TeamRef | null {
+  return row.team_id == null ? null : { id: num(row.team_id), name: String(row.team_name ?? '') };
+}
+
 /** Builds a RatingStore around a Cloudflare D1Database. */
 export function d1RatingStore(db: D1Database): RatingStore {
   return {
@@ -102,15 +110,18 @@ export function d1RatingStore(db: D1Database): RatingStore {
     async listTop(limit) {
       const res = await db
         .prepare(
-          `SELECT user_id, elo, wins, losses, updated_at
-             FROM player_ratings
-             ORDER BY elo DESC, user_id ASC
+          `SELECT r.user_id, r.elo, r.wins, r.losses, r.updated_at,
+                  t.id AS team_id, t.name AS team_name
+             FROM player_ratings r
+             LEFT JOIN users u ON u.id = r.user_id
+             LEFT JOIN teams t ON t.id = u.team_id AND t.status = 'approved'
+             ORDER BY r.elo DESC, r.user_id ASC
              LIMIT ?`,
         )
         .bind(limit)
         .all<Record<string, unknown>>();
       const rows = res.results ?? [];
-      return rows.map(rowToRating);
+      return rows.map((row) => ({ ...rowToRating(row), team: teamOfRow(row) }));
     },
 
     async listAllPlayers(limit) {
@@ -121,9 +132,11 @@ export function d1RatingStore(db: D1Database): RatingStore {
                   COALESCE(r.wins, 0) AS wins,
                   COALESCE(r.losses, 0) AS losses,
                   COALESCE(r.updated_at, u.created_at) AS updated_at,
-                  (r.user_id IS NOT NULL) AS rated
+                  (r.user_id IS NOT NULL) AS rated,
+                  t.id AS team_id, t.name AS team_name
              FROM users u
              LEFT JOIN player_ratings r ON r.user_id = u.id
+             LEFT JOIN teams t ON t.id = u.team_id AND t.status = 'approved'
             WHERE u.banned_at IS NULL
             ORDER BY elo DESC, u.id ASC
             LIMIT ?`,
@@ -132,6 +145,7 @@ export function d1RatingStore(db: D1Database): RatingStore {
         .all<Record<string, unknown>>();
       return (res.results ?? []).map((row) => ({
         ...rowToRating(row),
+        team: teamOfRow(row),
         username: String(row.username ?? ''),
         rated: num(row.rated) === 1,
       }));
@@ -419,6 +433,7 @@ async function handleLeaderboard(
           wins: p.wins,
           losses: p.losses,
           rated: p.rated,
+          team: p.team ?? null,
           position: i + 1,
           rank: {
             tier: info.tier,
@@ -439,7 +454,11 @@ async function handleLeaderboard(
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (!r) continue;
-    entries.push({ ...(await toPublic(authStore, r, i === 0)), position: i + 1 });
+    entries.push({
+      ...(await toPublic(authStore, r, i === 0)),
+      team: r.team ?? null,
+      position: i + 1,
+    });
   }
   return json({ leaderboard: entries });
 }

@@ -40,10 +40,14 @@ export interface RoomView {
   next(): void;
   /** Room chat, oldest -> newest (chatHistory on join, then live). */
   chatMessages: ChatMessageView[];
+  /** My side's team chat in a bracket match (teamChatHistory, then live). */
+  teamChatMessages: ChatMessageView[];
   /** The server's last refusal of one of my chat lines, until cleared. */
   chatRejection: RoomChatRejection | null;
   /** False when the socket is down; the caller keeps the draft. */
   sendChat(body: string): boolean;
+  /** Same as sendChat, on my side's team channel. */
+  sendTeamChat(body: string): boolean;
   setChatLock(lockDuringQuestions: boolean): void;
   clearChatRejection(): void;
 }
@@ -100,7 +104,9 @@ export function useRoom(
             m.t === 'chatHistory' ||
             m.t === 'chat' ||
             m.t === 'chatDeleted' ||
-            m.t === 'chatRejected'
+            m.t === 'chatRejected' ||
+            m.t === 'teamChatHistory' ||
+            m.t === 'teamChat'
           ) {
             dispatchChat(m);
           }
@@ -179,6 +185,13 @@ export function useRoom(
     client.chat(body);
     return true;
   }, []);
+  const sendTeamChat = useCallback((body: string) => {
+    const client = clientRef.current;
+    if (!client?.isOpen()) return false;
+    dispatchChat({ t: 'clearRejection' });
+    client.teamChat(body);
+    return true;
+  }, []);
   const setChatLock = useCallback(
     (v: boolean) => clientRef.current?.chatLock(v),
     [],
@@ -202,8 +215,10 @@ export function useRoom(
     answer,
     next,
     chatMessages: chat.messages,
+    teamChatMessages: chat.teamMessages,
     chatRejection: chat.rejection,
     sendChat,
+    sendTeamChat,
     setChatLock,
     clearChatRejection,
   };

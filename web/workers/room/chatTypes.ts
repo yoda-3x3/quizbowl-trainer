@@ -14,6 +14,17 @@ export type ChatChannel = string;
 export function dmChannel(a: number, b: number): ChatChannel {
   return a < b ? `dm:${a}:${b}` : `dm:${b}:${a}`;
 }
+export function groupChannel(groupId: number): ChatChannel {
+  return `group:${groupId}`;
+}
+/** The built-in chat for an approved team (users.team_id). */
+export function teamChannel(teamId: number): ChatChannel {
+  return `team:${teamId}`;
+}
+/** Side-only chat inside a bracket/team match room. */
+export function roomSideChannel(code: string, side: 'a' | 'b'): ChatChannel {
+  return `room:${code}:${side}`;
+}
 export function roomChannel(code: string): ChatChannel {
   return `room:${code}`;
 }
@@ -47,7 +58,9 @@ export type ChatRejectReason =
   | 'rate_limited'
   | 'duplicate'
   | 'locked'
-  | 'signed_out';
+  | 'signed_out'
+  /** Has not accepted the current Terms of Service (users.tos_version). */
+  | 'terms';
 
 /** Body of every 4xx a chat send returns, and of the room `chatRejected`. */
 export interface ChatRejection {
@@ -84,8 +97,38 @@ export interface ChatMe {
   dmPolicy: DmPolicy;
   mutedUntil: number | null;
   canPost: { lobby: GateResult; room: GateResult; dm: GateResult };
-  unread: { dms: number; requests: number };
+  unread: { dms: number; requests: number; groups: number };
+  /** Approved team the user belongs to (its team chat), if any. */
+  team: TeamRef | null;
 }
+
+export interface TeamRef {
+  id: number;
+  name: string;
+}
+
+/** A user-made group chat or the built-in team chat, as a member sees it. */
+export interface GroupView {
+  /** `group:<id>` or `team:<id>`. */
+  channel: ChatChannel;
+  kind: 'group' | 'team';
+  /** Group id or team id. */
+  id: number;
+  name: string;
+  /** Only for kind 'group'; team chats have no owner. */
+  ownerId: number | null;
+  memberCount: number;
+  lastMessage: ChatMessageView | null;
+  unread: number;
+}
+
+export interface GroupMemberView {
+  userId: number;
+  username: string;
+  role: 'owner' | 'member';
+}
+
+export const GROUP_MAX_MEMBERS = 12;
 
 export type ReportReason = 'harassment' | 'spam' | 'inappropriate' | 'other';
 
@@ -95,6 +138,8 @@ export type HubEvent =
   | { t: 'deleted'; channel: ChatChannel; messageId: number }
   | { t: 'requests' }
   | { t: 'friends' }
+  /** Group/team membership or name changed: refetch the group list. */
+  | { t: 'groups' }
   | { t: 'presence'; userId: number; online: boolean }
   | { t: 'muted'; until: number | null }
   | { t: 'pong' };
@@ -122,6 +167,8 @@ export interface ChatActorRow {
   role: string;
   createdAt: number;
   chatMutedUntil: number | null;
+  /** users.tos_version; posting requires it to equal TOS_VERSION (terms.ts). */
+  tosVersion: string | null;
 }
 
 /**

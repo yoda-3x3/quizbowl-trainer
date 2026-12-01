@@ -3,6 +3,9 @@
  * match). Messages travel over the room's own socket (useRoom), not the
  * hub. Sending closes while the room reports `chat.locked`; a casual room's
  * host can turn that lock off. Guests read along but cannot send.
+ *
+ * In a bracket match room where my side has two or more players, a
+ * "Room | Team" toggle switches to my side's own channel (same lock).
  */
 
 import { useEffect, useId, useRef, useState } from 'react';
@@ -14,18 +17,23 @@ import Composer from './Composer';
 import MessageList from './MessageList';
 import { LOCKED_TEXT, SIGNED_OUT_TEXT, gateText, rejectionText } from './format';
 import { visibleMessages } from './state';
+import { teamChatSide } from './roomChat';
 import './Chat.css';
 
 export default function RoomChatPanel({ room }: { room: RoomView }) {
   const auth = useAuth();
   const chat = useChat();
   const [open, setOpen] = useState(true);
+  const [tab, setTab] = useState<'room' | 'team'>('room');
   const bodyId = useId();
   const snap = room.snapshot;
   const chatState = snap?.chat;
   const meId = auth.user?.id ?? null;
   const blocked = chat?.blockedIds;
-  const messages = blocked ? visibleMessages(room.chatMessages, blocked) : room.chatMessages;
+  const teamSide = teamChatSide(snap, room.playerId);
+  const onTeam = teamSide !== null && tab === 'team';
+  const source = onTeam ? room.teamChatMessages : room.chatMessages;
+  const messages = blocked ? visibleMessages(source, blocked) : source;
 
   // Unread while collapsed: anything newer than what was showing at collapse.
   const seenId = useRef(0);
@@ -47,7 +55,9 @@ export default function RoomChatPanel({ room }: { room: RoomView }) {
       ? LOCKED_TEXT
       : gateText(chat?.state.me?.canPost.room, now);
 
-  const rejection = room.chatRejection ? rejectionText(room.chatRejection, now) : null;
+  // A refusal shows on the tab it came from (`side` set = a team-chat send).
+  const rej = room.chatRejection;
+  const rejection = rej && (rej.side !== undefined) === onTeam ? rejectionText(rej, now) : null;
 
   return (
     <Sheet
@@ -84,22 +94,49 @@ export default function RoomChatPanel({ room }: { room: RoomView }) {
               Lock chat during questions
             </label>
           ) : null}
+          {teamSide !== null ? (
+            <div className="chat-seg chat-seg--small" role="tablist" aria-label="Chat channel">
+              <button
+                type="button"
+                role="tab"
+                className="chat-seg__btn"
+                aria-selected={!onTeam}
+                onClick={() => setTab('room')}
+              >
+                Room
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="chat-seg__btn"
+                aria-selected={onTeam}
+                onClick={() => setTab('team')}
+              >
+                Team
+              </button>
+            </div>
+          ) : null}
           <MessageList
+            key={onTeam ? 'team' : 'room'}
             messages={messages}
             meId={meId}
             compact
-            label="Room chat"
-            emptyText="No messages in this room yet."
+            label={onTeam ? 'Team chat' : 'Room chat'}
+            emptyText={onTeam ? 'No messages from your team yet.' : 'No messages in this room yet.'}
           />
           <Composer
-            label="Message the room"
-            placeholder="Message the room"
+            label={onTeam ? 'Message your team' : 'Message the room'}
+            placeholder={onTeam ? 'Message your team' : 'Message the room'}
             disabledReason={disabledReason}
             error={rejection}
             onDraftChange={() => {
               if (room.chatRejection) room.clearChatRejection();
             }}
-            onSend={(body) => (room.sendChat(body) ? null : 'Not connected. Try again in a moment.')}
+            onSend={(body) =>
+              (onTeam ? room.sendTeamChat(body) : room.sendChat(body))
+                ? null
+                : 'Not connected. Try again in a moment.'
+            }
           />
         </div>
       ) : null}
