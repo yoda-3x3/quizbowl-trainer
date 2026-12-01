@@ -47,6 +47,8 @@ import VoiceToggles from '../voice/VoiceToggles';
 import ChatSettings from '../chat/ChatSettings';
 import { startTour } from '../tour/tourStore';
 import TeamPicker from '../TeamPicker';
+import CosmeticsSettings from '../cosmetics/CosmeticsSettings';
+import LayoutSettings from '../layout/LayoutSettings';
 import {
   choiceIsValid,
   fetchMyTeam,
@@ -253,6 +255,10 @@ export default function Settings({ onOpenAdmin }: SettingsProps) {
             onToggle={() => set({ rankBackdrop: !settings.rankBackdrop })}
           />
         </Sheet>
+
+        <CosmeticsSettings />
+
+        <LayoutSettings />
 
         <Sheet title="Data">
           <p className="tiny muted">

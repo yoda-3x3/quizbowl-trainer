@@ -44,6 +44,10 @@ import { useShortcuts } from './shortcuts';
 import { directionBetween, flipPage } from './ui/pageFlip';
 import { useAuth } from './auth';
 import ThemeBackdrop from './ThemeBackdrop';
+import CosmeticBackdrop from './cosmetics/CosmeticBackdrop';
+import RivalScreen from './rival/RivalScreen';
+import ChallengeScreen from './challenge/ChallengeScreen';
+import ModeratorScreen from './moderator/ModeratorScreen';
 import RankBadge from './RankBadge';
 import { useMyRank } from './myRank';
 import Profile from './screens/Profile';
@@ -191,6 +195,7 @@ export default function App() {
           theme={theme}
           rank={myRank && settings.rankBackdrop ? myRank.rank : null}
         />
+        <CosmeticBackdrop />
         {/* `key={tab}` remounts this wrapper on every tab switch, which is
             what makes the entrance animation below replay each time — without
             it, React would just patch the existing DOM and no transition would
@@ -351,6 +356,8 @@ function ShortcutsHelp({
           <ShortcutRow keys={['V']} label="Vision trainer" />
           <ShortcutRow keys={['O']} label="OAC match" />
           <ShortcutRow keys={['I']} label="Import a packet" />
+          <ShortcutRow keys={['C']} label="Challenge a friend" />
+          <ShortcutRow keys={['M']} label="Moderator mode" />
           <ShortcutRow keys={['Space']} label="Buzz (while reading)" />
           <ShortcutRow keys={['Enter']} label="Submit answer, or next question" />
           <ShortcutRow keys={['Shift', 'Enter']} label="I don't know (give up, see the answer)" />
@@ -430,6 +437,12 @@ function Practice({
           <OacMatch />
         </Screen>
       );
+    case 'rival':
+      return <RivalScreen onExit={onExit} />;
+    case 'challenge':
+      return <ChallengeScreen onExit={onExit} />;
+    case 'moderator':
+      return <ModeratorScreen onExit={onExit} />;
     case 'import':
       return (
         <Screen title="Import a packet" onExit={onExit}>
