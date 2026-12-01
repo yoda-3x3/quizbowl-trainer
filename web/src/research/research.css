@@ -1,0 +1,135 @@
+/* Research tools. Built only from the shared tokens in theme.css. */
+
+.research-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.research-form__row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.research-form__row .field__input,
+.research-form__row > .field {
+  flex: 1;
+  min-width: 0;
+}
+.research-textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  padding: 10px 12px;
+  font-family: var(--font-read);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.research-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.research-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.research-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.research-item__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.research-item__title {
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.research-item__aside {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.research-example {
+  margin: 0;
+  font-family: var(--font-read);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.research-meter,
+.research-track {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.research-meter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  border-radius: 3px;
+}
+.research-meter--good .research-meter__fill { background: var(--good); }
+.research-meter--bad .research-meter__fill { background: var(--bad); }
+.research-meter--gold .research-meter__fill { background: var(--gold); }
+.research-track {
+  overflow: visible;
+  margin: 3px 0;
+}
+.research-track__dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.research-flag {
+  color: var(--bad);
+}
+.research-ok {
+  color: var(--good);
+}
+
+.research-quote {
+  margin: 0;
+  font-family: var(--font-read);
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.research-attrib {
+  text-align: center;
+  margin: 4px 0 0;
+}
+.research-attrib a {
+  color: inherit;
+}
+.research-progress {
+  text-align: center;
+  margin: 0;
+}

@@ -39,6 +39,7 @@ import OacMatch from './screens/OacMatch';
 import StudyMode from './art/StudyMode';
 import Tournaments from './screens/Tournaments';
 import Admin from './screens/Admin';
+import ResearchHub from './research/ResearchHub';
 import { Button, Sheet, TabBar, useSettings, type TabItem } from './ui';
 import { useShortcuts } from './shortcuts';
 import { directionBetween, flipPage } from './ui/pageFlip';
@@ -436,6 +437,8 @@ function Practice({
           <PacketImport />
         </Screen>
       );
+    case 'research':
+      return <ResearchHub onExit={onExit} />;
     default:
       return <Home onStart={onStart} onOpenSettings={onOpenSettings} />;
   }
