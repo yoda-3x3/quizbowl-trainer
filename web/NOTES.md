@@ -417,3 +417,38 @@ The first account on a fresh DB becomes admin. New accounts can't post in the lo
   3. URL Inspection → request indexing for `/` and the five pages.
   4. Optionally do the same in Bing Webmaster Tools (it can import the property from Search Console).
   5. After moving to a new domain, add a property for it, resubmit the sitemap, and keep the old origin redirecting to the new one.
+
+## Analytics
+
+**Admin → Analytics tab** (`src/screens/admin/Analytics.tsx`, `GET /api/admin/analytics?days=7|30|90&bots=0|1[&fresh=1]` in `workers/room/analytics.ts`, admin-only). It's computed from D1 tables that already exist. No new event log. Day buckets are UTC days. Humans only by default (`users.role != 'bot'`). "Include bots" sends `bots=1`.
+
+- **Users & growth:** total accounts; sign-ups per day; DAU and WAU (trailing 7 days); D1/D7 retention; Terms acceptance; team requests.
+  - "Active" means any of these that day: a practice attempt (`stat_attempts.at`), a chat message, a Quick Play match, or a tournament attempt.
+  - D1/D7 retention: of accounts that signed up in the range at least N days ago, the share active exactly N UTC days after their sign-up day.
+  - Terms acceptance: current vs outdated vs never, plus accepted in range.
+  - Team requests: `teams.requested_by` set, created in range, by status, plus pending now.
+- **Play activity:** tossups answered per day; accuracy, power and neg rates; average buzz depth on correct buzzes (`buzz_permille`); top 10 categories; Quick Play matches per day; rooms opened per day; tournament (bracket) matches finished per day.
+  - A match counts as human when at least one entrant is human.
+- **Chat & safety:** messages per day by surface (lobby, room, dm, group, team); reports opened and resolved per day; resolution mix; open reports now; muted now.
+- **Not measured** (listed in the tab too):
+  - Page views and visitors: these come from Cloudflare Web Analytics, below.
+  - Guest activity: guests upload nothing.
+  - Mutes over time: only the current `chat_muted_until` is stored, so muted-by-report resolutions are counted instead.
+  - Rooms by human/bot: `live_rooms` has no owner, so that series ignores the toggle and includes match rooms.
+  - Session length.
+
+**Speed:**
+- All ~17 queries go in one `db.batch([...])` round trip. Each one filters an indexed timestamp range and groups by day in SQL. Migration `0019_analytics_indexes.sql` adds those indexes. 0017/0018 belong to other branches.
+- The finished JSON is cached in `caches.default` under a synthetic key per (days, bots) for 5 minutes. The response header `X-Analytics-Cache: hit|miss` says which. The admin check runs before the cache lookup.
+- Refresh sends `fresh=1`, which recomputes and overwrites the cache.
+- The client paints skeleton tiles at once and keeps the last result per (range, bots) in memory, so switching 7/30/90 back and forth needs no new request.
+
+**Cloudflare Web Analytics (page views):**
+- `vite.config.ts` (`cfBeacon`) adds Cloudflare's beacon `<script>` to `index.html` only when the build-time env var `VITE_CF_BEACON_TOKEN` is set. With no token there's no script, so local dev loads no tracker. This beacon is the only third-party analytics allowed.
+- To get the token:
+  1. In the Cloudflare dashboard, go to **Analytics & Logs → Web Analytics → Add a site**.
+  2. Enter the Pages hostname. Choose the manual JS snippet, not automatic setup, so the beacon isn't injected twice.
+  3. Copy the `token` value from the snippet's `data-cf-beacon='{"token": "..."}'`.
+  4. In the Pages project, go to **Settings → Environment variables (Production)** and add `VITE_CF_BEACON_TOKEN=<token>`.
+  5. Redeploy. The token is public by design (it ships in the page), so it isn't a secret.
+- The tab's "Page views (Cloudflare)" card links to `https://dash.cloudflare.com/?to=/:account/web-analytics`.

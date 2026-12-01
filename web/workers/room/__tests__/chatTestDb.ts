@@ -77,7 +77,12 @@ export function makeTestDb(): TestDb {
     async batch(stmts: ShimStatement[]) {
       raw.exec('BEGIN');
       try {
-        const out = stmts.map((s) => s.runSync());
+        // Reads return their rows, like D1's batch; writes return run meta.
+        const out = stmts.map((s) =>
+          /^\s*(SELECT|WITH)\b/i.test(s.sql)
+            ? { results: raw.prepare(s.sql).all(...s.params), success: true as const, meta: {} }
+            : s.runSync(),
+        );
         raw.exec('COMMIT');
         return out;
       } catch (err) {
