@@ -34,6 +34,7 @@
 import { requireUser, type AuthStore, type RequestContext } from './auth';
 import { ratingOrDefault, toRankInfo, type RatingStore } from './ratings';
 import { CATEGORIES, type Category } from '../../src/types';
+import type { TeamRef } from './chatTypes';
 
 // ---------------------------------------------------------------------------
 // Thresholds and tag catalogue
@@ -326,6 +327,8 @@ export interface ProfileStore {
   contenders(minHeard: number): Promise<CategoryStatsRow[]>;
   recentAttempts(userId: number, limit: number): Promise<RecentAttempt[]>;
   recentMatches(userId: number, limit: number): Promise<RecentMatch[]>;
+  /** The approved team the user is on, or null. Optional for test doubles. */
+  teamOf?(userId: number): Promise<TeamRef | null>;
 }
 
 function num(v: unknown): number {
@@ -488,6 +491,18 @@ export function d1ProfileStore(db: D1Database): ProfileStore {
         opponent: typeof r.opponent === 'string' ? r.opponent : '',
       }));
     },
+
+    async teamOf(userId) {
+      const row = await db
+        .prepare(
+          `SELECT t.id, t.name FROM users u
+             JOIN teams t ON t.id = u.team_id AND t.status = 'approved'
+            WHERE u.id = ?`,
+        )
+        .bind(userId)
+        .first<Record<string, unknown>>();
+      return row ? { id: num(row.id), name: String(row.name) } : null;
+    },
   };
 }
 
@@ -577,7 +592,7 @@ export const PROFILE_RECENT_ATTEMPTS = 20;
 export const PROFILE_RECENT_MATCHES = 10;
 
 /**
- * Public profile. Exposes ONLY: id, nickname (username), join date, ELO/rank
+ * Public profile. Exposes ONLY: id, nickname (username), join date, team, ELO/rank
  * with wins/losses, tags, per-category aggregates and recent activity
  * (category + outcome, never answer or question text). No role, no ban
  * state, no session or credential data. Banned users 404.
@@ -592,13 +607,14 @@ async function handleProfile(
   const user = await authStore.findUserById(userId);
   if (!user || user.bannedAt != null) return json({ error: 'user not found' }, 404);
 
-  const [rating, top, stats, contenders, recent, matches] = await Promise.all([
+  const [rating, top, stats, contenders, recent, matches, team] = await Promise.all([
     ratingOrDefault(ratingStore, userId, ctx.now),
     ratingStore.listTop(1),
     store.categoryStats(userId),
     store.contenders(TAG_MIN_HEARD),
     store.recentAttempts(userId, PROFILE_RECENT_ATTEMPTS),
     store.recentMatches(userId, PROFILE_RECENT_MATCHES),
+    store.teamOf ? store.teamOf(userId) : Promise.resolve(null),
   ]);
   const isTop = top.length > 0 && top[0]?.userId === userId;
   const info = toRankInfo(rating.elo, isTop);
@@ -623,6 +639,7 @@ async function handleProfile(
       user_id: user.id,
       username: user.username,
       joined_at: user.createdAt,
+      team,
       rating: {
         elo: rating.elo,
         wins: rating.wins,
