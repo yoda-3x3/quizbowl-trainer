@@ -8,7 +8,15 @@
  */
 
 import { requireUser } from './auth';
-import { announceRemoval, dmParticipants, json, parseId, readBody, safePublish, type ChatDeps } from './chatApi';
+import {
+  announceRemoval,
+  dmParticipants,
+  json,
+  parseId,
+  readBody,
+  safePublish,
+  type ChatDeps,
+} from './chatApi';
 import { muteUntil, type MuteDuration } from './chatPolicy';
 import type { ReportResolution, ReportState } from './chatStore';
 import { dmChannel, type AdminChatMessageView } from './chatTypes';
@@ -44,7 +52,7 @@ async function removeMessage(
   const now = d.ctx.now;
   await d.store.deleteMessage(msg.id, adminId, now);
   await d.store.resolveReports(msg.id, resolution, adminId, now);
-  await announceRemoval(msg, d.hub, d.rooms);
+  await announceRemoval(msg, d);
 }
 
 async function applyMute(d: ChatDeps, userId: number, duration: MuteDuration | null): Promise<number | null> {
@@ -195,5 +203,43 @@ export async function handleChatAdmin(request: Request, d: ChatDeps): Promise<Re
     }
   }
 
+  if (a === 'groups' && n === 1) {
+    return want('GET', async () => {
+      const userId = parseId(url.searchParams.get('userId'));
+      if (userId == null) return json({ error: 'userId is required' }, 400);
+      return json({ groups: await d.store.adminGroupsFor(userId) });
+    });
+  }
+
+  // Any channel by name, e.g. group:<id>, team:<id>, room:<CODE>:<side>.
+  if (a === 'channel' && n === 2) {
+    const channel = parseAdminChannel(b);
+    if (channel == null) return json({ error: 'No such channel' }, 404);
+    return want('GET', async () => {
+      const before = parseId(url.searchParams.get('before'));
+      const messages = await d.store.listChannelAdmin(channel, {
+        limit: ADMIN_PAGE_LIMIT,
+        ...(before != null ? { beforeId: before } : {}),
+      });
+      return json({ messages });
+    });
+  }
+
   return json({ error: 'not found' }, 404);
+}
+
+const ADMIN_CHANNEL_RE = /^(lobby|room:[A-Za-z0-9]{1,16}(:[ab])?|dm:\d{1,15}:\d{1,15}|group:\d{1,15}|team:\d{1,15})$/;
+
+/** A channel name from a (possibly percent-encoded) path segment, or null. */
+function parseAdminChannel(raw: string | undefined): string | null {
+  if (raw == null) return null;
+  let s: string;
+  try {
+    s = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  if (!ADMIN_CHANNEL_RE.test(s)) return null;
+  // Room codes are stored upper-case.
+  return s.startsWith('room:') ? s.replace(/^room:([A-Za-z0-9]+)/, (_m, code: string) => `room:${code.toUpperCase()}`) : s;
 }

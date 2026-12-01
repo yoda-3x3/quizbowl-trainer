@@ -66,6 +66,7 @@ import {
   queueBotLine,
   sendRoomChat,
   setChatLock,
+  sideChatRecipients,
   takeDueBotLine,
   type BotLineRequest,
 } from './roomChat';
@@ -224,7 +225,7 @@ export class Room implements DurableObject {
     }
 
     // Internal: a moderator (or the report threshold) removed a room:* chat
-    // message; tell everyone here to drop it.
+    // message (room chat or a side channel); tell everyone here to drop it.
     if (url.pathname.endsWith('/__internal/chat-delete')) {
       const presented = request.headers.get('x-internal-secret') ?? '';
       const expected = this.env.INTERNAL_SECRET ?? '';
@@ -335,6 +336,10 @@ export class Room implements DurableObject {
 
       case 'chat':
         await this.handleChat(ws, msg.body, now);
+        return;
+
+      case 'teamChat':
+        await this.handleTeamChat(ws, playerId, msg.body, now);
         return;
 
       case 'chatLock': {
@@ -605,21 +610,53 @@ export class Room implements DurableObject {
     }
   }
 
-  /** Recent history plus this socket's block list, right after `welcome`. */
+  /**
+   * A player's {t:'teamChat'}: the side channel of the side they are on
+   * right now. Players without a side have no side channel.
+   */
+  private async handleTeamChat(ws: WebSocket, playerId: string, body: unknown, now: number): Promise<void> {
+    const side = this.room.players[playerId]?.side;
+    if (!side) {
+      this.sendTo(ws, { t: 'error', message: 'no team chat in this room' });
+      return;
+    }
+    const store = this.chatStore();
+    try {
+      const res = await sendRoomChat({ store, s: this.room, userId: this.socketUsers.get(ws), body, now, side });
+      if (!res.ok) {
+        this.sendTo(ws, res.reply);
+        return;
+      }
+      if (store) await this.broadcastSideChat(res.message, side, store);
+    } catch (err) {
+      console.error('room team chat send failed', err);
+      this.sendTo(ws, { t: 'error', message: 'chat is unavailable right now' });
+    }
+  }
+
+  /**
+   * Recent history plus this socket's block list, right after `welcome`; a
+   * player with a side also gets that side channel's recent history.
+   */
   private async sendJoinChat(ws: WebSocket, now: number): Promise<void> {
     const store = this.chatStore();
     const viewer = this.socketUsers.get(ws);
+    const playerId = this.sessions.get(ws);
+    const side = playerId ? this.room.players[playerId]?.side : undefined;
     let messages: ChatMessageView[] = [];
+    let sideMessages: ChatMessageView[] = [];
     if (store) {
       try {
-        const { history, blocked } = await loadJoinChat(store, this.room.code, viewer, now);
+        const { history, blocked, sideHistory } = await loadJoinChat(store, this.room.code, viewer, now, side);
         messages = history;
+        sideMessages = sideHistory ?? [];
         if (viewer) this.socketBlocks.set(ws, blocked);
       } catch (err) {
         console.error('room chat history failed', err);
       }
     }
     this.sendTo(ws, { t: 'chatHistory', messages });
+    if (side) this.sendTo(ws, { t: 'teamChatHistory', side, messages: sideMessages });
   }
 
   /**
@@ -642,6 +679,33 @@ export class Room implements DurableObject {
     const out: ServerMessage = { t: 'chat', message };
     const payload = JSON.stringify(out);
     for (const ws of chatRecipients(viewers, message.userId, senderBlocked)) {
+      try {
+        ws.send(payload);
+      } catch {
+        this.sessions.delete(ws);
+      }
+    }
+  }
+
+  /** A side channel message goes only to sockets whose player is on that side. */
+  private async broadcastSideChat(message: ChatMessageView, side: Side, store: ChatStore): Promise<void> {
+    let senderBlocked = new Set<number>();
+    try {
+      senderBlocked = new Set(await store.blockedPeers(message.userId));
+    } catch (err) {
+      console.error('chat block lookup failed', err);
+    }
+    const viewers = [...this.sessions.entries()].map(([ws, pid]) => {
+      const s = this.room.players[pid]?.side;
+      return {
+        key: ws,
+        userId: this.socketUsers.get(ws),
+        blocked: this.socketBlocks.get(ws),
+        ...(s ? { side: s } : {}),
+      };
+    });
+    const payload = JSON.stringify({ t: 'teamChat', side, message } satisfies ServerMessage);
+    for (const ws of sideChatRecipients(viewers, side, message.userId, senderBlocked)) {
       try {
         ws.send(payload);
       } catch {

@@ -13,6 +13,7 @@ import { d1Store } from '../auth';
 import type { ChatDeps, RoomChatDeleter } from '../chatApi';
 import { d1ChatStore } from '../chatStore';
 import type { HubPublish, HubPublisher } from '../chatTypes';
+import { TOS_VERSION } from '../terms';
 
 // Loaded at runtime: Vite strips the node: prefix from a static import of
 // node:sqlite, which only exists under that prefix.
@@ -98,17 +99,59 @@ export const T0 = 1_900_000_000_000;
 export function addUser(
   t: TestDb,
   username: string,
-  opts: { role?: string; createdAt?: number; dmPolicy?: 'everyone' | 'nobody' } = {},
+  opts: {
+    role?: string;
+    createdAt?: number;
+    dmPolicy?: 'everyone' | 'nobody';
+    /** Defaults to the current TOS_VERSION (accepted); null = never accepted. */
+    tosVersion?: string | null;
+    teamId?: number | null;
+  } = {},
 ): { id: number; cookie: string } {
   const r = t.raw
-    .prepare('INSERT INTO users (username, pw_hash, role, created_at, dm_policy) VALUES (?, ?, ?, ?, ?)')
-    .run(username, '!', opts.role ?? 'user', opts.createdAt ?? T0 - 30 * DAY, opts.dmPolicy ?? 'everyone');
+    .prepare(
+      `INSERT INTO users (username, pw_hash, role, created_at, dm_policy, tos_version, team_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      username,
+      '!',
+      opts.role ?? 'user',
+      opts.createdAt ?? T0 - 30 * DAY,
+      opts.dmPolicy ?? 'everyone',
+      opts.tosVersion === undefined ? TOS_VERSION : opts.tosVersion,
+      opts.teamId ?? null,
+    );
   const id = Number(r.lastInsertRowid);
   const token = `tok_${username}_${id}`;
   t.raw
     .prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
     .run(token, id, T0 - DAY, T0 + 365 * DAY);
   return { id, cookie: `session=${token}` };
+}
+
+/** An approved (or other status) team row; returns its id. */
+export function addTeam(t: TestDb, name: string, status = 'approved'): number {
+  const r = t.raw
+    .prepare('INSERT INTO teams (name, status, created_at) VALUES (?, ?, ?)')
+    .run(name, status, T0 - DAY);
+  return Number(r.lastInsertRowid);
+}
+
+/** Puts a user (or bot) on a team (users.team_id). */
+export function setTeam(t: TestDb, userId: number, teamId: number | null): void {
+  t.raw.prepare('UPDATE users SET team_id = ? WHERE id = ?').run(teamId, userId);
+}
+
+/** Makes two users accepted friends directly. */
+export function befriend(t: TestDb, a: number, b: number): void {
+  const [x, y] = a < b ? [a, b] : [b, a];
+  t.raw
+    .prepare(
+      `INSERT INTO friendships (user_a, user_b, status, requested_by, suppressed, created_at, accepted_at)
+       VALUES (?, ?, 'accepted', ?, 0, ?, ?)`,
+    )
+    .run(x, y, a, T0 - DAY, T0 - DAY);
 }
 
 /** Any one bot account seeded by migration 0011. */

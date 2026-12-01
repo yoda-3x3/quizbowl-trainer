@@ -3,15 +3,23 @@
  * Worker-only imports, so the client can reuse reasonText() and the same
  * rules it will be held to.
  *
- *   canPost()   who may post where: mutes block every surface; brand-new
- *               accounts wait 24h before lobby/room chat (DMs are fine
- *               immediately). Admins and bots are exempt from both.
+ *   canPost()   who may post where: the current Terms of Service must be
+ *               accepted (bots exempt); mutes block every surface; brand-new
+ *               accounts wait 24h before lobby/room chat (DMs and group /
+ *               team chats are fine immediately). Admins and bots are exempt
+ *               from the mute and the 24h gate.
  *   checkRate() flood control over the actor's own recent messages (all
  *               surfaces): 5 per 10s, 30 per 60s, no repeats within 30s.
  *   reasonText() short user-facing strings for every refusal reason.
  */
 
-export type ChatSurface = 'lobby' | 'room' | 'dm';
+import { TOS_VERSION } from './terms';
+
+/**
+ * 'group' covers user-made group chats and team chats: DM rules (no 24h
+ * gate). A room's side-only team channel is the 'room' surface.
+ */
+export type ChatSurface = 'lobby' | 'room' | 'dm' | 'group';
 
 export interface ChatActor {
   id: number;
@@ -19,6 +27,8 @@ export interface ChatActor {
   role: string;
   createdAt: number;
   chatMutedUntil: number | null;
+  /** users.tos_version; anything but TOS_VERSION (missing included) is refused. */
+  tosVersion?: string | null;
 }
 
 export const ACCOUNT_AGE_GATE_MS = 24 * 60 * 60 * 1000;
@@ -38,14 +48,25 @@ export function muteUntil(duration: MuteDuration, now: number): number {
   return duration === 'perm' ? PERMANENT_MUTE : now + MUTE_MS[duration];
 }
 
-export type PostDecision = { ok: true } | { ok: false; reason: 'muted' | 'too_new'; until: number };
+/** `until` is set for muted / too_new, never for terms. */
+export type PostDecision = { ok: true } | { ok: false; reason: 'terms' | 'muted' | 'too_new'; until?: number };
 
+/** Bots post only server-generated lines, so they never need to accept Terms. */
+export function hasAcceptedTerms(actor: Pick<ChatActor, 'role' | 'tosVersion'>): boolean {
+  return actor.role === 'bot' || actor.tosVersion === TOS_VERSION;
+}
+
+/**
+ * Order: Terms of Service (everyone but bots, admins included) -> mute ->
+ * 24h account-age gate (lobby / room only). Admins and bots skip the last two.
+ */
 export function canPost(actor: ChatActor, surface: ChatSurface, now: number): PostDecision {
+  if (!hasAcceptedTerms(actor)) return { ok: false, reason: 'terms' };
   if (actor.role === 'admin' || actor.role === 'bot') return { ok: true };
   if (actor.chatMutedUntil != null && actor.chatMutedUntil > now) {
     return { ok: false, reason: 'muted', until: actor.chatMutedUntil };
   }
-  if (surface !== 'dm' && now - actor.createdAt < ACCOUNT_AGE_GATE_MS) {
+  if ((surface === 'lobby' || surface === 'room') && now - actor.createdAt < ACCOUNT_AGE_GATE_MS) {
     return { ok: false, reason: 'too_new', until: actor.createdAt + ACCOUNT_AGE_GATE_MS };
   }
   return { ok: true };
@@ -105,7 +126,8 @@ export type ChatRefusalReason =
   | 'duplicate'
   | 'blocked_language'
   | 'too_long'
-  | 'empty';
+  | 'empty'
+  | 'terms';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -130,5 +152,7 @@ export function reasonText(reason: ChatRefusalReason, until?: number, now?: numb
       return 'Messages are limited to 500 characters.';
     case 'empty':
       return 'Type a message first.';
+    case 'terms':
+      return 'Accept the updated Terms of Service to chat.';
   }
 }

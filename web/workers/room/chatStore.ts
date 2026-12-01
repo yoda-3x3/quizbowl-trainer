@@ -1,5 +1,6 @@
 /**
- * D1 storage for chat (migration 0013_chat.sql).
+ * D1 storage for chat (migration 0013_chat.sql; group chats and teams from
+ * 0015_teams_groups.sql).
  *
  * `d1ChatStore(db)` implements chatTypes.ChatStore (what room.ts and
  * botLobby.ts use) plus the wider ChatApiStore that chatApi.ts and
@@ -9,8 +10,8 @@
  * Visibility rules every non-admin read applies:
  *   - deleted (admin) and hidden (3+ reports) messages never show;
  *   - shadow messages (sent across a block) show to their sender only;
- *   - listChannel (lobby / room) also drops messages from anyone in a block
- *     relation with the viewer. DM history (listDm) does not: a DM thread
+ *   - listChannel (lobby / room / room side / group / team) also drops
+ *     messages from anyone in a block relation with the viewer. DM history (listDm) does not: a DM thread
  *     relies on shadow alone, so the blocked user's view of the history the
  *     blocker wrote before the block never changes (the block stays silent).
  */
@@ -23,6 +24,7 @@ import type {
   ChatStore,
   DmPolicy,
   ReportReason,
+  TeamRef,
 } from './chatTypes';
 
 // ---------------------------------------------------------------------------
@@ -70,6 +72,32 @@ export interface AdminThreadRow {
   peerUsername: string;
   status: 'request' | 'open';
   suppressed: boolean;
+  lastMessageAt: number | null;
+  count: number;
+}
+
+/** A user-made group chat (migration 0015). Channel `group:<id>`. */
+export interface GroupRow {
+  id: number;
+  name: string;
+  ownerId: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Group members come back longest-standing first (joined_at, then insert order). */
+export interface GroupMemberRow {
+  userId: number;
+  username: string;
+  role: 'owner' | 'member';
+  joinedAt: number;
+}
+
+export interface AdminGroupRow {
+  channel: ChatChannel;
+  name: string;
+  kind: 'group' | 'team';
+  memberCount: number;
   lastMessageAt: number | null;
   count: number;
 }
@@ -146,6 +174,36 @@ export interface ChatApiStore extends ChatStore {
   ): Promise<AdminChatMessageView[]>;
   adminThreadsFor(userId: number): Promise<AdminThreadRow[]>;
 
+  // -- Group chats and team chats (0015) -----------------------------------
+
+  /** Creates the group with `ownerId` as owner plus `memberIds`; returns its id. */
+  createGroup(g: { name: string; ownerId: number; memberIds: number[]; now: number }): Promise<number>;
+  getGroup(groupId: number): Promise<GroupRow | null>;
+  /** Groups this user is a member of. */
+  groupsFor(userId: number): Promise<GroupRow[]>;
+  groupMembers(groupId: number): Promise<GroupMemberRow[]>;
+  isGroupMember(groupId: number, userId: number): Promise<boolean>;
+  addGroupMember(groupId: number, userId: number, addedBy: number, now: number): Promise<void>;
+  removeGroupMember(groupId: number, userId: number): Promise<void>;
+  /** Makes `userId` the owner (owner_id and member roles). */
+  setGroupOwner(groupId: number, userId: number, now: number): Promise<void>;
+  renameGroup(groupId: number, name: string, now: number): Promise<void>;
+  /** Removes the group and its member rows (messages age out via retention). */
+  deleteGroup(groupId: number): Promise<void>;
+  /** The approved team this user is on, or null. */
+  userTeam(userId: number): Promise<TeamRef | null>;
+  /** An approved team, or null. */
+  getTeam(teamId: number): Promise<TeamRef | null>;
+  /** Everyone with users.team_id = teamId (bots included, like anyone), by username. */
+  teamMembers(teamId: number): Promise<Array<{ userId: number; username: string }>>;
+  /**
+   * Unread for a group / team channel: messages from others after lastReadId
+   * the viewer can see (not deleted / hidden / shadow, no block relation).
+   */
+  channelUnread(channel: ChatChannel, viewerId: number, lastReadId: number): Promise<number>;
+  /** Admin: a user's groups plus their team chat. */
+  adminGroupsFor(userId: number): Promise<AdminGroupRow[]>;
+
   /** Retention cron. Returns how many messages were deleted. */
   pruneRetention(now: number): Promise<number>;
 }
@@ -154,6 +212,7 @@ export interface ChatApiStore extends ChatStore {
 // Retention
 // ---------------------------------------------------------------------------
 
+// room:<CODE> and room:<CODE>:<side> keep 7 days; lobby, dm:, group:, team: 90.
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const ROOM_RETENTION_MS = 7 * DAY_MS;
 export const LONG_RETENTION_MS = 90 * DAY_MS;
@@ -237,6 +296,16 @@ function rowToFriendship(r: Record<string, unknown>): FriendshipRow {
   };
 }
 
+function rowToGroup(r: Record<string, unknown>): GroupRow {
+  return {
+    id: num(r.id),
+    name: String(r.name ?? ''),
+    ownerId: num(r.owner_id),
+    createdAt: num(r.created_at),
+    updatedAt: num(r.updated_at),
+  };
+}
+
 const USER_COLS = 'id, username, role, dm_policy, banned_at';
 
 /** Escapes LIKE wildcards; pair with ESCAPE '\'. */
@@ -273,13 +342,16 @@ export function d1ChatStore(db: D1Database): ChatApiStore {
 
   /** Visible-to-a-participant predicate for DM history. */
   const dmVisible = 'm.deleted_at IS NULL AND m.hidden_at IS NULL AND (m.shadow = 0 OR m.user_id = ?)';
+  /** Sender is in no block relation with the viewer (binds viewerId twice). */
+  const notBlocked = `m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id = ?
+                                        UNION SELECT blocker_id FROM user_blocks WHERE blocked_id = ?)`;
 
   const store: ChatApiStore = {
     // -- ChatStore ---------------------------------------------------------
 
     async getActor(userId): Promise<ChatActorRow | null> {
       const r = await first(
-        'SELECT id, username, role, created_at, chat_muted_until FROM users WHERE id = ?',
+        'SELECT id, username, role, created_at, chat_muted_until, tos_version FROM users WHERE id = ?',
         userId,
       );
       if (!r) return null;
@@ -289,6 +361,7 @@ export function d1ChatStore(db: D1Database): ChatApiStore {
         role: String(r.role ?? 'user'),
         createdAt: num(r.created_at),
         chatMutedUntil: numOrNull(r.chat_muted_until),
+        tosVersion: r.tos_version == null ? null : String(r.tos_version),
       };
     },
 
@@ -762,6 +835,175 @@ export function d1ChatStore(db: D1Database): ChatApiStore {
         lastMessageAt: numOrNull(r.last_at),
         count: num(r.cnt),
       }));
+    },
+
+    // -- Groups and teams --------------------------------------------------
+
+    async createGroup(g) {
+      const res = await run(
+        'INSERT INTO chat_groups (name, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?)',
+        g.name,
+        g.ownerId,
+        g.now,
+        g.now,
+      );
+      const id = num((res as { meta?: { last_row_id?: number } }).meta?.last_row_id);
+      const add = (userId: number, role: string) =>
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO chat_group_members (group_id, user_id, role, added_by, joined_at)
+             VALUES (?, ?, ?, ?, ?)`,
+          )
+          .bind(id, userId, role, g.ownerId, g.now);
+      await db.batch([
+        add(g.ownerId, 'owner'),
+        ...g.memberIds.filter((m) => m !== g.ownerId).map((m) => add(m, 'member')),
+      ]);
+      return id;
+    },
+
+    async getGroup(groupId) {
+      const r = await first('SELECT * FROM chat_groups WHERE id = ?', groupId);
+      return r ? rowToGroup(r) : null;
+    },
+
+    async groupsFor(userId) {
+      const rows = await all(
+        `SELECT g.* FROM chat_groups g JOIN chat_group_members gm ON gm.group_id = g.id
+          WHERE gm.user_id = ? ORDER BY g.updated_at DESC, g.id DESC`,
+        userId,
+      );
+      return rows.map(rowToGroup);
+    },
+
+    async groupMembers(groupId) {
+      const rows = await all(
+        `SELECT gm.user_id, gm.role, gm.joined_at, u.username
+           FROM chat_group_members gm JOIN users u ON u.id = gm.user_id
+          WHERE gm.group_id = ? ORDER BY gm.joined_at, gm.rowid`,
+        groupId,
+      );
+      return rows.map((r) => ({
+        userId: num(r.user_id),
+        username: String(r.username ?? ''),
+        role: r.role === 'owner' ? ('owner' as const) : ('member' as const),
+        joinedAt: num(r.joined_at),
+      }));
+    },
+
+    async isGroupMember(groupId, userId) {
+      const r = await first(
+        'SELECT 1 AS x FROM chat_group_members WHERE group_id = ? AND user_id = ?',
+        groupId,
+        userId,
+      );
+      return r != null;
+    },
+
+    async addGroupMember(groupId, userId, addedBy, now) {
+      await db.batch([
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO chat_group_members (group_id, user_id, role, added_by, joined_at)
+             VALUES (?, ?, 'member', ?, ?)`,
+          )
+          .bind(groupId, userId, addedBy, now),
+        db.prepare('UPDATE chat_groups SET updated_at = ? WHERE id = ?').bind(now, groupId),
+      ]);
+    },
+
+    async removeGroupMember(groupId, userId) {
+      await run('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?', groupId, userId);
+    },
+
+    async setGroupOwner(groupId, userId, now) {
+      await db.batch([
+        db.prepare('UPDATE chat_groups SET owner_id = ?, updated_at = ? WHERE id = ?').bind(userId, now, groupId),
+        db
+          .prepare(
+            `UPDATE chat_group_members SET role = CASE WHEN user_id = ? THEN 'owner' ELSE 'member' END
+              WHERE group_id = ?`,
+          )
+          .bind(userId, groupId),
+      ]);
+    },
+
+    async renameGroup(groupId, name, now) {
+      await run('UPDATE chat_groups SET name = ?, updated_at = ? WHERE id = ?', name, now, groupId);
+    },
+
+    async deleteGroup(groupId) {
+      await db.batch([
+        db.prepare('DELETE FROM chat_group_members WHERE group_id = ?').bind(groupId),
+        db.prepare('DELETE FROM chat_groups WHERE id = ?').bind(groupId),
+      ]);
+    },
+
+    async userTeam(userId) {
+      const r = await first(
+        `SELECT t.id, t.name FROM users u JOIN teams t ON t.id = u.team_id
+          WHERE u.id = ? AND t.status = 'approved'`,
+        userId,
+      );
+      return r ? { id: num(r.id), name: String(r.name ?? '') } : null;
+    },
+
+    async getTeam(teamId) {
+      const r = await first("SELECT id, name FROM teams WHERE id = ? AND status = 'approved'", teamId);
+      return r ? { id: num(r.id), name: String(r.name ?? '') } : null;
+    },
+
+    async teamMembers(teamId) {
+      const rows = await all(
+        'SELECT id, username FROM users WHERE team_id = ? ORDER BY username COLLATE NOCASE, id',
+        teamId,
+      );
+      return rows.map((r) => ({ userId: num(r.id), username: String(r.username ?? '') }));
+    },
+
+    async channelUnread(channel, viewerId, lastReadId) {
+      const r = await first(
+        `SELECT COUNT(*) AS c FROM chat_messages m
+          WHERE m.channel = ? AND ${dmVisible} AND m.user_id != ? AND m.id > ? AND ${notBlocked}`,
+        channel,
+        viewerId,
+        viewerId,
+        lastReadId,
+        viewerId,
+        viewerId,
+      );
+      return num(r?.c);
+    },
+
+    async adminGroupsFor(userId) {
+      const stats = (channelExpr: string) =>
+        `(SELECT COUNT(*) FROM chat_messages m WHERE m.channel = ${channelExpr}) AS cnt,
+         (SELECT MAX(m.created_at) FROM chat_messages m WHERE m.channel = ${channelExpr}) AS last_at`;
+      const groups = await all(
+        `SELECT g.id, g.name,
+                (SELECT COUNT(*) FROM chat_group_members x WHERE x.group_id = g.id) AS members,
+                ${stats("'group:' || g.id")}
+           FROM chat_groups g JOIN chat_group_members gm ON gm.group_id = g.id
+          WHERE gm.user_id = ? ORDER BY g.updated_at DESC, g.id DESC`,
+        userId,
+      );
+      const team = await all(
+        `SELECT t.id, t.name,
+                (SELECT COUNT(*) FROM users x WHERE x.team_id = t.id) AS members,
+                ${stats("'team:' || t.id")}
+           FROM users u JOIN teams t ON t.id = u.team_id
+          WHERE u.id = ? AND t.status = 'approved'`,
+        userId,
+      );
+      const out = (kind: 'group' | 'team') => (r: Record<string, unknown>): AdminGroupRow => ({
+        channel: `${kind}:${num(r.id)}`,
+        name: String(r.name ?? ''),
+        kind,
+        memberCount: num(r.members),
+        lastMessageAt: numOrNull(r.last_at),
+        count: num(r.cnt),
+      });
+      return [...team.map(out('team')), ...groups.map(out('group'))];
     },
 
     async pruneRetention(now) {

@@ -9,9 +9,12 @@
  *             when lockDuringQuestions is on. Match rooms always lock; in a
  *             casual room the host (first signed-in, connected joiner) may
  *             turn that off.
- *   Send      signed in -> canPost -> locked -> filterMessage -> checkRate
- *             -> insert. Identity is the socket's account, never the
- *             client-chosen PlayerView name.
+ *   Send      signed in -> canPost (Terms, mute, 24h) -> locked ->
+ *             filterMessage -> checkRate -> insert. Identity is the socket's
+ *             account, never the client-chosen PlayerView name. A player
+ *             with a side may also use that side's channel
+ *             room:<CODE>:<side> (same lock and pipeline), delivered only to
+ *             sockets on that side. Bots never post there.
  *   Fan-out   a message never reaches a socket whose account is in a block
  *             relation with the sender, in either direction.
  *   Bots      a bot player sometimes says something at the start of a match,
@@ -24,9 +27,9 @@
  */
 
 import type { PlayerRecord, RoomState } from './engine';
-import type { RoomSnapshot, ServerMessage } from './protocol';
+import type { RoomSnapshot, ServerMessage, Side } from './protocol';
 import type { ChatMessageView, ChatStore } from './chatTypes';
-import { roomChannel } from './chatTypes';
+import { roomChannel, roomSideChannel } from './chatTypes';
 import { canPost, checkRate } from './chatPolicy';
 import { filterMessage } from './chatFilter';
 
@@ -168,9 +171,11 @@ export type RoomChatSendResult =
   | { ok: false; reply: ChatRejectedMessage };
 
 /**
- * A human's {t:'chat'}. `userId` is the socket's account (undefined = guest).
- * Store errors are thrown for the caller to log; a null store with a
- * signed-in sender throws too (chat unavailable).
+ * A human's {t:'chat'}, or with `side` set their {t:'teamChat'} (the side
+ * channel room:<CODE>:<side>; the caller passes the player's current side).
+ * `userId` is the socket's account (undefined = guest). Store errors are
+ * thrown for the caller to log; a null store with a signed-in sender throws
+ * too (chat unavailable).
  */
 export async function sendRoomChat(d: {
   store: ChatStore | null;
@@ -178,10 +183,11 @@ export async function sendRoomChat(d: {
   userId: number | undefined;
   body: unknown;
   now: number;
+  side?: Side;
 }): Promise<RoomChatSendResult> {
-  const reject = (r: Omit<ChatRejectedMessage, 't'>): RoomChatSendResult => ({
+  const reject = (r: Omit<ChatRejectedMessage, 't' | 'side'>): RoomChatSendResult => ({
     ok: false,
-    reply: { t: 'chatRejected', ...r },
+    reply: { t: 'chatRejected', ...r, ...(d.side ? { side: d.side } : {}) },
   });
   if (!d.userId) return reject({ reason: 'signed_out' });
   if (!d.store) throw new Error('chat store unavailable');
@@ -189,8 +195,9 @@ export async function sendRoomChat(d: {
   const actor = await d.store.getActor(d.userId);
   if (!actor) return reject({ reason: 'signed_out' });
 
+  // Terms -> mute -> 24h gate, all inside canPost.
   const gate = canPost(actor, 'room', d.now);
-  if (!gate.ok) return reject({ reason: gate.reason, until: gate.until });
+  if (!gate.ok) return reject({ reason: gate.reason, ...(gate.until != null ? { until: gate.until } : {}) });
 
   if (isChatLocked(d.s)) return reject({ reason: 'locked' });
 
@@ -202,7 +209,7 @@ export async function sendRoomChat(d: {
   if (!rate.ok) return reject({ reason: rate.reason, retryAfterMs: rate.retryAfterMs });
 
   const message = await d.store.insertMessage({
-    channel: roomChannel(d.s.code),
+    channel: d.side ? roomSideChannel(d.s.code, d.side) : roomChannel(d.s.code),
     userId: actor.id,
     body: filtered.body,
     createdAt: d.now,
@@ -228,19 +235,39 @@ export function chatRecipients<K>(
   return out;
 }
 
-/** What a socket gets right after `welcome`: recent history and its block list. */
+/**
+ * Viewers of a side channel: only sockets whose player is on `side`, then
+ * the usual block filtering.
+ */
+export function sideChatRecipients<K>(
+  viewers: Iterable<{ key: K; userId?: number; blocked?: ReadonlySet<number>; side?: Side }>,
+  side: Side,
+  senderId: number,
+  senderBlocked: ReadonlySet<number>,
+): K[] {
+  return chatRecipients(
+    [...viewers].filter((v) => v.side === side),
+    senderId,
+    senderBlocked,
+  );
+}
+
+/**
+ * What a socket gets right after `welcome`: recent history, its block list,
+ * and (for a player with a side) that side channel's recent history.
+ */
 export async function loadJoinChat(
   store: ChatStore,
   code: string,
   viewerId: number | undefined,
   now: number,
-): Promise<{ history: ChatMessageView[]; blocked: Set<number> }> {
-  const history = await store.listChannel(roomChannel(code), viewerId ?? null, {
-    since: now - CHAT_HISTORY_WINDOW_MS,
-    limit: CHAT_HISTORY_LIMIT,
-  });
+  side?: Side,
+): Promise<{ history: ChatMessageView[]; blocked: Set<number>; sideHistory: ChatMessageView[] | null }> {
+  const opts = { since: now - CHAT_HISTORY_WINDOW_MS, limit: CHAT_HISTORY_LIMIT };
+  const history = await store.listChannel(roomChannel(code), viewerId ?? null, opts);
+  const sideHistory = side ? await store.listChannel(roomSideChannel(code, side), viewerId ?? null, opts) : null;
   const blocked = new Set(viewerId ? await store.blockedPeers(viewerId) : []);
-  return { history, blocked };
+  return { history, blocked, sideHistory };
 }
 
 // ---------------------------------------------------------------------------
