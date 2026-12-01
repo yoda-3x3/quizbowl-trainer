@@ -1,0 +1,150 @@
+{
+ "tossups": {
+  "count": 70,
+  "questionArray": [
+   {
+    "_id": "6a8b9e65a563ab406aee9450",
+    "question": "<b>This structure can sequester cellular calcium via V</b>·<b>DAC channels, which capture ions released from I</b>·<b>P</b>·<b>3 receptors. In <i>Drosophila</i>, the proteins Fuzzy Onions and Opa</b>·<b>1 work in tandem to bring about fusion of these structures, which can form elongated networks. Adaptor proteins, such as F</b>·<b>i</b>·<b>s</b>·<b>1 and M·f·f, recruit D</b>·<b>r</b>·<b>p</b>·<b>1 from the cytosol in order to drive fission of this (*) </b>organelle, which must be coordinated with<b> </b>Pol (“POLE”) gamma activity. Bax and Bak can form pores on the surface of this organelle to release pro-apoptotic proteins, namely cyto·chrome c, into the cell. This organelle’s inner membrane separates the intermembrane space from the matrix, and is tightly folded into cristae (“KRISS-tee”). For 10 points, name this organelle found in eukaryotes, which produces ATP by aerobic respiration.",
+    "question_sanitized": "This structure can sequester cellular calcium via VDAC channels, which capture ions released from IP3 receptors. In Drosophila, the proteins Fuzzy Onions and Opa1 work in tandem to bring about fusion of these structures, which can form elongated networks. Adaptor proteins, such as Fis1 and Mff, recruit Drp1 from the cytosol in order to drive fission of this (*) organelle, which must be coordinated with Pol (\"POLE\") gamma activity. Bax and Bak can form pores on the surface of this organelle to release pro-apoptotic proteins, namely cytochrome c, into the cell. This organelle's inner membrane separates the intermembrane space from the matrix, and is tightly folded into cristae (\"KRISS-tee\"). For 10 points, name this organelle found in eukaryotes, which produces ATP by aerobic respiration.",
+    "answer": "<b><u>mitochondrion</u></b> [or <b><u>mitochondria</u></b>]",
+    "answer_sanitized": "mitochondrion [or mitochondria]",
+    "updatedAt": "2026-08-24T01:29:09.056Z",
+    "category": "Science",
+    "subcategory": "Biology",
+    "number": 14,
+    "difficulty": 8,
+    "packet": {
+     "_id": "6a8b9e65a563ab406aee9442",
+     "name": "04",
+     "number": 4
+    },
+    "set": {
+     "_id": "6a8b9e63a563ab406aee93c6",
+     "name": "2026 COOT",
+     "year": 2026,
+     "standard": true
+    }
+   },
+   {
+    "_id": "6837af63278db02eb79f1cf7",
+    "question": "<b>In sperm, this cellular organelle is discarded as part of human embryo development, causing DNA in this</b> <b>organelle to be inherited only from the mother. This organelle processes acetyl-CoA[ah-SEE-tul co-A]and</b> <b>reduces NAD+ to NADH[N-A-D-plus to N-A-D-H]as part of the Krebs cycle in its</b> (*) matrix. This organelle is the site of the electron transport chain in its inner membrane's cristae. ATP is produced in, for ten points, what organelle, nicknamed the \"powerhouse\" of the cell?",
+    "question_sanitized": "In sperm, this cellular organelle is discarded as part of human embryo development, causing DNA in this organelle to be inherited only from the mother. This organelle processes acetyl-CoA[ah-SEE-tul co-A]and reduces NAD+ to NADH[N-A-D-plus to N-A-D-H]as part of the Krebs cycle in its (*) matrix. This organelle is the site of the electron transport chain in its inner membrane's cristae. ATP is produced in, for ten points, what organelle, nicknamed the \"powerhouse\" of the cell?",
+    "answer": "<b><u>mitochondria</u></b> (accept<b><u>mitochondrion</u></b>)",
+    "answer_sanitized": "mitochondria (acceptmitochondrion)",
+    "updatedAt": "2025-05-29T00:51:20.947Z",
+    "category": "Science",
+    "subcategory": "Biology",
+    "number": 20,
+    "difficulty": 2,
+    "packet": {
+     "_id": "6837af63278db02eb79f1ce3",
+     "name": "02",
+     "number": 2
+    },
+    "set": {
+     "_id": "6837af62278db02eb79f1cb9",
+     "name": "2025 Rockford Quiz Bowl Novice",
+     "year": 2025,
+     "standard": true
+    }
+   },
+   {
+    "_id": "69db1d8c4eb60d043c821a85",
+    "question": "<b>The permeability transition pore protein is often found in this structure after a stroke or traumatic brain injury. Phylum Cnidaria [nigh-DAIR-ee-uh] contains the only known animal to lack this structure. This organelle releases a protein which is responsible for transferring electrons between Complexes III and IV, (*)</b> signals to start apoptosis. The inner membrane is part of this organelle, which is also responsible for metabolizing Acetyl-CoA. What organelles, for ten points, are the site of aerobic respiration and synthesize ATP, often called the “powerhouse of the cell.”",
+    "question_sanitized": "The permeability transition pore protein is often found in this structure after a stroke or traumatic brain injury. Phylum Cnidaria [nigh-DAIR-ee-uh] contains the only known animal to lack this structure. This organelle releases a protein which is responsible for transferring electrons between Complexes III and IV, (*) signals to start apoptosis. The inner membrane is part of this organelle, which is also responsible for metabolizing Acetyl-CoA. What organelles, for ten points, are the site of aerobic respiration and synthesize ATP, often called the \"powerhouse of the cell.\"",
+    "answer": "<b><u>mitochondria</u></b> [accept <b><u>mitochondrion</u></b>]",
+    "answer_sanitized": "mitochondria [accept mitochondrion]",
+    "updatedAt": "2026-04-12T04:20:28.277Z",
+    "category": "Science",
+    "subcategory": "Biology",
+    "number": 1,
+    "difficulty": 3,
+    "packet": {
+     "_id": "69db1d8c4eb60d043c821a84",
+     "name": "03 _Pearl with the Girl Earring_",
+     "number": 3
+    },
+    "set": {
+     "_id": "69db1d8b4eb60d043c821a2d",
+     "name": "2025 GSAC",
+     "year": 2025,
+     "standard": true
+    }
+   },
+   {
+    "_id": "67aec9f76f064eb7c48bbf12",
+    "question": "A complex in this organelle interacts with the protein frataxin as part of the activity of PMPCA and PMPCB. If this organelle’s functionality is degraded, its repair is controlled by PINK1 and Parkin. Hexokinase may regulate the formation of a complex in this organelle made of VDAC and ANT proteins. This organelle releases the Smac/DIABLO complex to bind to IAP and inhibit its function. The TIM and TOM complexes transport proteins in and out of this organelle. One process in this organelle uses the iron-sulfur enzyme aconitase to isomerize one molecule. The products of that process in this organelle include NADH and FADH2, which are used to generate a proton gradient. For 10 points, name this double-membraned organelle that contains the electron transport chain.",
+    "question_sanitized": "A complex in this organelle interacts with the protein frataxin as part of the activity of PMPCA and PMPCB. If this organelle's functionality is degraded, its repair is controlled by PINK1 and Parkin. Hexokinase may regulate the formation of a complex in this organelle made of VDAC and ANT proteins. This organelle releases the Smac/DIABLO complex to bind to IAP and inhibit its function. The TIM and TOM complexes transport proteins in and out of this organelle. One process in this organelle uses the iron-sulfur enzyme aconitase to isomerize one molecule. The products of that process in this organelle include NADH and FADH2, which are used to generate a proton gradient. For 10 points, name this double-membraned organelle that contains the electron transport chain.",
+    "answer": "<b><u>mitochondria</u></b> [or <b><u>mitochondrion</u></b>]",
+    "answer_sanitized": "mitochondria [or mitochondrion]",
+    "updatedAt": "2025-02-14T04:43:35.381Z",
+    "category": "Science",
+    "subcategory": "Biology",
+    "number": 11,
+    "difficulty": 8,
+    "packet": {
+     "_id": "67aec9f76f064eb7c48bbf07",
+     "name": "N_Chicago-C_George-Washington-A_Georgia-Tech-B_McMaster_Minnesota-A_Ohio-State-B_Texas-A",
+     "number": 14
+    },
+    "set": {
+     "_id": "67aec9f56f064eb7c48bbcf1",
+     "name": "2025 ACF Regionals",
+     "year": 2025,
+     "standard": true
+    }
+   },
+   {
+    "_id": "68b2ff0e8940d9f7c563a225",
+    "question": "<b>This organelle’s membrane contains cardiolipin (“kar-dee-oh-LIP-in”), a double-headed phospholipid. Transport into this organelle is conducted by the TOM and TIM complexes. Mitchell’s chemiosmotic (“kee-mee-oh-SMAH-tik”) hypothesis describes a process in this organelle, whose inner membrane surrounds a matrix and has (*)</b> folds called cristae (“KRIS-tay”). The electron transport chain and Krebs cycle occur in this organelle. For 10 points, name this AᐧTᐧP-making organelle, the powerhouse of the cell.",
+    "question_sanitized": "This organelle's membrane contains cardiolipin (\"kar-dee-oh-LIP-in\"), a double-headed phospholipid. Transport into this organelle is conducted by the TOM and TIM complexes. Mitchell's chemiosmotic (\"kee-mee-oh-SMAH-tik\") hypothesis describes a process in this organelle, whose inner membrane surrounds a matrix and has (*) folds called cristae (\"KRIS-tay\"). The electron transport chain and Krebs cycle occur in this organelle. For 10 points, name this AᐧTᐧP-making organelle, the powerhouse of the cell.",
+    "answer": "<b><u>mitochondria</u></b> [or <b><u>mitochondrion</u></b>]",
+    "answer_sanitized": "mitochondria [or mitochondrion]",
+    "updatedAt": "2025-08-30T13:39:26.463Z",
+    "category": "Science",
+    "subcategory": "Biology",
+    "number": 13,
+    "difficulty": 3,
+    "packet": {
+     "_id": "68b2ff0e8940d9f7c563a218",
+     "name": "07",
+     "number": 7
+    },
+    "set": {
+     "_id": "68b2ff0c8940d9f7c563a115",
+     "name": "2024 Satellite",
+     "year": 2024,
+     "standard": true
+    }
+   },
+   {
+    "_id": "666dc6c69f7c4cfdbd6785df",
+    "question": "<b>Two enzymes in this organelle use lipoic </b>(“lie-POH-ick”)<b> acid as an anti·oxidant. A heme </b>(“heem”)<b>, iron-sulfur, and flavoprotein complex in this organelle de·hydrogenates a four-carbon di·carboxylic acid, then uses the hydrogen to convert coenzyme Q to QH2. To maintain this organelle’s redox potential, cells shuttle electrons into it via malate, rather than pumping in reduced (*)</b> nico·tin·amide. Complexes I (“one”) through IV (“four”) dock in this organelle. This organelle oxidizes acetyl-CoA by condensing it with oxalo·acetate, then uses energy stored in NADH to build up a chemiosmotic (“kem-ee-oz-MAH-tick”) proton gradient. The cristae (“KRIS-tay”) folds of this organelle contain ATP synthase. For 10 points, name this organelle that houses the Krebs cycle and electron transport chain.",
+    "question_sanitized": "Two enzymes in this organelle use lipoic (\"lie-POH-ick\") acid as an antioxidant. A heme (\"heem\"), iron-sulfur, and flavoprotein complex in this organelle dehydrogenates a four-carbon dicarboxylic acid, then uses the hydrogen to convert coenzyme Q to QH2. To maintain this organelle's redox potential, cells shuttle electrons into it via malate, rather than pumping in reduced (*) nicotinamide. Complexes I (\"one\") through IV (\"four\") dock in this organelle. This organelle oxidizes acetyl-CoA by condensing it with oxaloacetate, then uses energy stored in NADH to build up a chemiosmotic (\"kem-ee-oz-MAH-tick\") proton gradient. The cristae (\"KRIS-tay\") folds of this organelle contain ATP synthase. For 10 points, name this organelle that houses the Krebs cycle and electron transport chain.",
+    "answer": "<b><u>mitochondria</u></b> [or <b><u>mitochondrion</u></b>]",
+    "answer_sanitized": "mitochondria [or mitochondrion]",
+    "updatedAt": "2024-06-15T16:52:22.519Z",
+    "category": "Science",
+    "subcategory": "Biology",
+    "number": 20,
+    "difficulty": 5,
+    "packet": {
+     "_id": "666dc6c69f7c4cfdbd6785cb",
+     "name": "09",
+     "number": 9
+    },
+    "set": {
+     "_id": "666dc6c49f7c4cfdbd678472",
+     "name": "2024 PACE NSC",
+     "year": 2024,
+     "standard": true
+    }
+   }
+  ]
+ },
+ "bonuses": {
+  "count": 0,
+  "questionArray": []
+ },
+ "queryString": "Mitochondrion"
+}
