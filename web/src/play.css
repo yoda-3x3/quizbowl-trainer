@@ -1,0 +1,424 @@
+/* AI Rival, Challenge, Moderator and the layout editor. Built from the app's
+   own tokens (panel, line, accent, radius) so every theme carries over.
+   Mobile first: everything fits a 390px viewport without sideways scroll. */
+
+/* --- shared bits --------------------------------------------------------- */
+
+.ai-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  vertical-align: 1px;
+}
+
+.badge-dot {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* --- AI Rival / challenge scoreline -------------------------------------- */
+
+.rival-score {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rival-score__side {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.rival-score__side--ai {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.rival-score__label {
+  font-size: 12px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rival-score__side strong {
+  font-size: 22px;
+}
+
+.rival-typing {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 60%, var(--line));
+  border-radius: var(--radius);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.rival-typing__cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 1px;
+  vertical-align: -2px;
+  background: var(--accent);
+  animation: qbt-blink 1s steps(2, end) infinite;
+}
+
+.rival-typing__verdict {
+  color: var(--bad);
+}
+
+.read__buzz--ai {
+  color: var(--ink-soft);
+}
+
+/* --- Challenge ----------------------------------------------------------- */
+
+.challenge-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.challenge-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.challenge-row:hover {
+  border-color: var(--accent);
+}
+
+.challenge-row__who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.challenge-row__status {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.challenge-row__status--your_turn {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.challenge-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  table-layout: fixed;
+}
+
+.challenge-table th,
+.challenge-table td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.challenge-table th:first-child,
+.challenge-table td:first-child {
+  width: 26px;
+}
+
+.challenge-table th:nth-child(3),
+.challenge-table th:nth-child(4),
+.challenge-table td:nth-child(3),
+.challenge-table td:nth-child(4) {
+  width: 68px;
+}
+
+.challenge-table tr.is-mine td:nth-child(3),
+.challenge-table tr.is-theirs td:nth-child(4) {
+  color: var(--good);
+  font-weight: 700;
+}
+
+/* --- Moderator ----------------------------------------------------------- */
+
+.mod-board {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+.mod-team {
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mod-team__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mod-team__name {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mod-team__score {
+  font-size: clamp(26px, 4vw, 40px);
+  line-height: 1;
+}
+
+.mod-team__buttons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.mod-team__buttons .btn {
+  padding-left: 0;
+  padding-right: 0;
+  min-width: 0;
+}
+
+.mod-kbd {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink-soft);
+}
+
+.mod-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mod-bar__q {
+  font-weight: 700;
+  margin-right: auto;
+}
+
+.mod-read {
+  font-family: var(--font-read);
+  font-size: clamp(22px, 1.4vw + 16px, 44px);
+  line-height: 1.5;
+  padding: 16px;
+  min-height: 40vh;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: break-word;
+}
+
+.mod-word--power {
+  font-weight: 700;
+}
+
+.mod-power {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.mod-word--current {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.18em;
+}
+
+.mod-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  font-size: clamp(16px, 0.6vw + 14px, 22px);
+}
+
+.mod-answer__meta {
+  margin-left: auto;
+}
+
+.mod-answer__reveal {
+  background: none;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mod-controls {
+  flex-wrap: wrap;
+}
+
+.mod-bonus__leadin,
+.mod-bonus__text {
+  font-family: var(--font-read);
+  font-size: clamp(18px, 0.8vw + 14px, 28px);
+  line-height: 1.5;
+  margin: 0 0 6px;
+}
+
+.mod-bonus__part {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.mod-help {
+  line-height: 1.7;
+}
+
+/* --- Layout editor ------------------------------------------------------- */
+
+.layout-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.layout-editor__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.layout-editor__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.layout-editor__row--hidden .layout-editor__label {
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+
+.layout-editor__row--drag {
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.layout-editor__label {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layout-editor__handle,
+.layout-editor__icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.layout-editor__handle {
+  cursor: grab;
+  touch-action: none;
+  color: var(--ink-soft);
+}
+
+.layout-editor__handle:active {
+  cursor: grabbing;
+}
+
+.layout-editor__icon:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.layout-editor__handle:focus-visible,
+.layout-editor__icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.layout-editor__eye[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
