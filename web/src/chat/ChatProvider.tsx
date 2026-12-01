@@ -25,6 +25,7 @@ import { chatApi, ChatApiError, type PeerRef } from './api';
 import { ChatHubClient } from './hub';
 import { chatReducer, initialChatState, type ChatState } from './state';
 import { dmPeer, isGroupChannel, rejectionText } from './format';
+import { notifyChallengesChanged } from '../challenge/api';
 
 /** Where "Open full chat" / "Message" should land in the Chat tab. */
 export type ChatFocus =
@@ -298,6 +299,8 @@ export function ChatProvider({
         void loadGroups();
         void refreshMe();
         if (s.activeGroup !== null) void loadGroup(s.activeGroup);
+      } else if (event.t === 'challenges') {
+        notifyChallengesChanged();
       } else if (event.t === 'muted' && (event.until === null || event.until <= Date.now())) {
         void refreshMe();
       }

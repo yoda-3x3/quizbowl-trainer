@@ -71,9 +71,20 @@ export function planBuzz(
   schedule: readonly number[],
   rand: () => number,
 ): BotPlan | null {
+  return planBuzzWith(BOT_LEVELS[level], schedule, rand);
+}
+
+/**
+ * The same plan from any skill profile, not just a level's. The practice
+ * AI Rival (src/rival) builds its profile from the player's own numbers.
+ */
+export function planBuzzWith(
+  p: BotProfile,
+  schedule: readonly number[],
+  rand: () => number,
+): BotPlan | null {
   const n = schedule.length;
   if (n === 0) return null;
-  const p = BOT_LEVELS[level];
   const knows = rand() < p.pKnow;
   let frac: number;
   if (knows) {

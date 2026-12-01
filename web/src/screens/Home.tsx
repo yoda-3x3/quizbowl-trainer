@@ -5,7 +5,7 @@
  * a stored counter.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { all } from '../engine/log';
 import { summary } from '../learn/derive';
 import {
@@ -21,7 +21,30 @@ import { useInstallState } from '../install';
 import InstallButton from '../InstallButton';
 import { useShortcuts } from '../shortcuts';
 import { starredCount } from '../data/starred';
+import { useAuth } from '../auth';
+import { useChallengeBadge } from '../challenge/api';
 import ResearchSection from '../research/ResearchSection';
+import LayoutEditor from '../layout/LayoutEditor';
+import { HOME_CARDS, HOME_IDS } from '../layout/cards';
+import { useLayout, visibleCards } from '../layout/layout';
+
+/**
+ * Splits the visible cards into runs: plain mode buttons share a grid,
+ * everything else (the primary Tossups card, the sheets) stands alone.
+ */
+export function groupCards(
+  ids: readonly string[],
+  gridIds: ReadonlySet<string> = new Set(MODE_IDS_FOR_GRID),
+): Array<{ kind: 'grid' | 'block'; ids: string[] }> {
+  const out: Array<{ kind: 'grid' | 'block'; ids: string[] }> = [];
+  for (const id of ids) {
+    const kind = gridIds.has(id) ? 'grid' : 'block';
+    const last = out[out.length - 1];
+    if (kind === 'grid' && last?.kind === 'grid') last.ids.push(id);
+    else out.push({ kind, ids: [id] });
+  }
+  return out;
+}
 
 /**
  * Every practice destination. The bottom bar stays at four tabs, so the extra
@@ -39,7 +62,10 @@ export type PracticeMode =
   | 'lightning'
   | 'firstlines'
   | 'fastcalc'
-  | 'coach';
+  | 'coach'
+  | 'rival'
+  | 'challenge'
+  | 'moderator';
 
 interface ModeCard {
   mode: PracticeMode;
@@ -62,6 +88,16 @@ const MODES: readonly ModeCard[] = [
     mode: 'starred',
     title: 'Starred',
     body: 'Replay the tossups you starred with S. Kept on this device until you unstar them.',
+  },
+  {
+    mode: 'rival',
+    title: 'AI Rival',
+    body: 'Race a named practice AI on the same tossup. It buzzes just ahead of you and keeps pace as you improve.',
+  },
+  {
+    mode: 'challenge',
+    title: 'Challenge',
+    body: 'Play a set, send the same set to a friend, and see who took each tossup.',
   },
   {
     mode: 'ear',
@@ -99,11 +135,19 @@ const MODES: readonly ModeCard[] = [
     body: 'Sixty seconds of quick math: products, percentages, slopes, polygon angles, unit conversions.',
   },
   {
+    mode: 'moderator',
+    title: 'Moderator',
+    body: 'Read a game to a room from one screen: big text, word by word, and a scoreboard with undo.',
+  },
+  {
     mode: 'import',
     title: 'Import a packet',
     body: 'Play your own set from a file instead of the QB Reader bank.',
   },
 ];
+
+/** Mode cards that render as plain grid buttons (Tossups has its own card). */
+const MODE_IDS_FOR_GRID: readonly string[] = MODES.filter((m) => m.mode !== 'tossup').map((m) => m.mode);
 
 export interface HomeProps {
   onStart(mode: PracticeMode): void;
@@ -138,8 +182,10 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
   const [dismissed, setDismissed] = useState(wasInstallPromptDismissed);
   const showInstall = (canInstall || isIOS) && !dismissed;
 
-  // Launch any mode by its first letter. Only active while this component is
-  // mounted, which is exactly when the mode grid is on screen.
+  // Launch any mode by a letter (its first where free; Challenge is H and
+  // Moderator is D because Coach Mode and Fast Calculations hold C and M).
+  // Only active while this component is mounted, which is exactly when the
+  // mode grid is on screen. Keys must stay unique.
   useShortcuts(
     useMemo(
       () => ({
@@ -154,12 +200,20 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
         f: () => onStart('firstlines'),
         c: () => onStart('coach'),
         m: () => onStart('fastcalc'),
+        h: () => onStart('challenge'),
+        d: () => onStart('moderator'),
       }),
       [onStart],
     ),
   );
 
   const [starred, setStarred] = useState<number | null>(null);
+  const auth = useAuth();
+  const signedIn = auth.user !== null;
+  const challengeTurn = useChallengeBadge(signedIn);
+  const layout = useLayout('home');
+  const visible = visibleCards(HOME_IDS, layout);
+  const [customizing, setCustomizing] = useState(false);
 
   useEffect(() => {
     void all().then(setEvents);
@@ -184,6 +238,96 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
     settings.subcategories.length === 0
       ? null
       : settings.subcategories.join(', ');
+
+  // Cards that are not plain mode buttons, keyed by their layout id.
+  const blocks: Record<string, ReactNode> = {
+    tossup: (
+      <button
+        type="button"
+        className="mode-card mode-card--primary"
+        data-tour="practice-start"
+        onClick={() => onStart('tossup')}
+      >
+        <span className="mode-card--primary__eyebrow">
+          new here? start with this
+        </span>
+        <span className="mode-card__title">Tossups</span>
+        <span className="mode-card__body">
+          Pyramidal questions read word by word. Space buzzes, Enter
+          submits, power counts.
+        </span>
+      </button>
+    ),
+    research: <ResearchSection onOpen={() => onStart('research')} />,
+    numbers: (
+      <Sheet
+        title="Your numbers"
+        aside={
+          <span className="tiny muted">
+            {stats.heard === 0 ? 'no attempts yet' : `${stats.heard} attempts`}
+          </span>
+        }
+      >
+        <PillRow>
+          <StatPill
+            label="acc"
+            value={pct(stats.accuracy)}
+            tone={stats.accuracy >= 0.5 ? 'good' : 'neutral'}
+          />
+          <StatPill label="power" value={pct(stats.powerRate)} tone="gold" />
+          <StatPill
+            label="neg"
+            value={pct(stats.negRate)}
+            tone={stats.negRate > 0 ? 'bad' : 'neutral'}
+          />
+          <StatPill
+            label="buzz pt"
+            value={
+              stats.meanBuzzFraction === null
+                ? '-'
+                : pct(stats.meanBuzzFraction)
+            }
+            title="Mean buzz point as a fraction of question length"
+          />
+          <StatPill label="pts" value={String(stats.points)} tone="accent" />
+        </PillRow>
+        {stats.heard === 0 ? (
+          <p className="tiny muted">
+            Every rep you play here becomes a real, permanent stat line —
+            not just a score. Buzz on your first tossup above and this
+            panel starts tracking your accuracy, power rate and buzz
+            point, exactly like a tournament stat sheet.
+          </p>
+        ) : null}
+      </Sheet>
+    ),
+    drilling: (
+      <Sheet
+        title="Drilling"
+        aside={
+          <Button variant="ghost" small onClick={onOpenSettings}>
+            Change
+          </Button>
+        }
+      >
+        <p className="tiny">
+          <span className="muted">difficulty</span> {band}
+        </p>
+        <p className="tiny">
+          <span className="muted">categories</span> {categories}
+        </p>
+        {subcategories ? (
+          <p className="tiny">
+            <span className="muted">subcategories</span> {subcategories}
+          </p>
+        ) : null}
+        <p className="tiny">
+          <span className="muted">judge</span> strictness{' '}
+          {settings.strictness} of 12
+        </p>
+      </Sheet>
+    ),
+  };
 
   return (
     <>
@@ -227,108 +371,65 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
           </Sheet>
         ) : null}
 
-        <button
-          type="button"
-          className="mode-card mode-card--primary"
-          data-tour="practice-start"
-          onClick={() => onStart('tossup')}
-        >
-          <span className="mode-card--primary__eyebrow">
-            new here? start with this
-          </span>
-          <span className="mode-card__title">Tossups</span>
-          <span className="mode-card__body">
-            Pyramidal questions read word by word. Space buzzes, Enter
-            submits, power counts.
-          </span>
-        </button>
-
-        <div className="mode-grid">
-          {MODES.filter((m) => m.mode !== 'tossup').map((m) => (
-            <button
-              key={m.mode}
-              type="button"
-              className="mode-card"
-              onClick={() => onStart(m.mode)}
-            >
-              <span className="mode-card__title">
-                {m.title}
-                {m.mode === 'starred' && starred !== null ? (
-                  <span className="muted"> · {starred}</span>
-                ) : null}
-              </span>
-              <span className="mode-card__body">{m.body}</span>
-            </button>
-          ))}
-        </div>
-
-        <ResearchSection onOpen={() => onStart('research')} />
-
-        <Sheet
-          title="Your numbers"
-          aside={
-            <span className="tiny muted">
-              {stats.heard === 0 ? 'no attempts yet' : `${stats.heard} attempts`}
-            </span>
-          }
-        >
-          <PillRow>
-            <StatPill
-              label="acc"
-              value={pct(stats.accuracy)}
-              tone={stats.accuracy >= 0.5 ? 'good' : 'neutral'}
-            />
-            <StatPill label="power" value={pct(stats.powerRate)} tone="gold" />
-            <StatPill
-              label="neg"
-              value={pct(stats.negRate)}
-              tone={stats.negRate > 0 ? 'bad' : 'neutral'}
-            />
-            <StatPill
-              label="buzz pt"
-              value={
-                stats.meanBuzzFraction === null
-                  ? '-'
-                  : pct(stats.meanBuzzFraction)
-              }
-              title="Mean buzz point as a fraction of question length"
-            />
-            <StatPill label="pts" value={String(stats.points)} tone="accent" />
-          </PillRow>
-          {stats.heard === 0 ? (
+        {customizing ? (
+          <Sheet
+            title="Customize this page"
+            aside={
+              <Button variant="ghost" small onClick={() => setCustomizing(false)}>
+                Done
+              </Button>
+            }
+          >
             <p className="tiny muted">
-              Every rep you play here becomes a real, permanent stat line —
-              not just a score. Buzz on your first tossup above and this
-              panel starts tracking your accuracy, power rate and buzz
-              point, exactly like a tournament stat sheet.
+              Drag a card, or focus its handle and press Up or Down. The eye hides it.
+              {signedIn ? ' Saved to your account.' : ' Saved on this device.'}
             </p>
-          ) : null}
-        </Sheet>
+            <LayoutEditor surface="home" cards={HOME_CARDS} />
+          </Sheet>
+        ) : null}
 
-        <Sheet
-          title="Drilling"
-          aside={
-            <Button variant="ghost" small onClick={onOpenSettings}>
-              Change
-            </Button>
-          }
-        >
-          <p className="tiny">
-            <span className="muted">difficulty</span> {band}
-          </p>
-          <p className="tiny">
-            <span className="muted">categories</span> {categories}
-          </p>
-          {subcategories ? (
-            <p className="tiny">
-              <span className="muted">subcategories</span> {subcategories}
-            </p>
-          ) : null}
-          <p className="tiny">
-            <span className="muted">judge</span> strictness{' '}
-            {settings.strictness} of 12
-          </p>
-        </Sheet>
+        {groupCards(visible).map((group) =>
+          group.kind === 'grid' ? (
+            <div className="mode-grid" key={group.ids.join(',')}>
+              {group.ids.map((id) => {
+                const m = MODES.find((x) => x.mode === id);
+                if (!m) return null;
+                const count =
+                  m.mode === 'starred' ? starred : m.mode === 'challenge' && challengeTurn > 0 ? challengeTurn : null;
+                return (
+                  <button
+                    key={m.mode}
+                    type="button"
+                    className="mode-card"
+                    onClick={() => onStart(m.mode)}
+                  >
+                    <span className="mode-card__title">
+                      {m.title}
+                      {count !== null ? (
+                        <span className={m.mode === 'challenge' ? 'badge-dot nums' : 'muted'}>
+                          {m.mode === 'challenge' ? count : ` · ${count}`}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="mode-card__body">{m.body}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <Fragment key={group.ids[0]}>{blocks[group.ids[0]!] ?? null}</Fragment>
+          ),
+        )}
+
+        {visible.length === 0 ? (
+          <p className="tiny muted">Every card is hidden. Use Customize to bring some back.</p>
+        ) : null}
+
+        {!customizing ? (
+          <Button variant="ghost" small onClick={() => setCustomizing(true)}>
+            Customize this page
+          </Button>
+        ) : null}
       </div>
     </>
   );
