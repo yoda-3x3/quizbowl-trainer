@@ -54,6 +54,7 @@
  *   POST /api/contact                      -> send a Contact & feedback message (signed in or out)
  *   GET  /api/admin/contact?state=open|resolved -> contact inbox (admin-only)
  *   POST /api/admin/contact/:id/resolve    -> mark a contact message resolved (admin-only)
+ *   GET  /api/admin/analytics?days=&bots=  -> usage analytics from D1 (analytics.ts, admin-only)
  *   *    /api/teams, /api/teams/*          -> team list, my team, team requests (teams.ts)
  *   *    /api/admin/teams[/*]              -> team review: approve/reject/merge/rename (teams.ts, admin-only)
  *
@@ -66,6 +67,7 @@ import { makeRoomCode } from './protocol';
 import { d1Store, handleAuth, type RequestContext } from './auth';
 import { d1TournamentStore, handleTournaments } from './tournaments';
 import { d1AdminStore, handleAdmin, type RoomCloser } from './admin';
+import { handleAdminAnalytics } from './analytics';
 import { d1PacketStore, handlePackets } from './packets';
 import { d1RatingStore, handleAdminSetElo, handleRatings, recordMatchResult } from './ratings';
 import { d1BracketStore, handleBrackets, type MatchRoomOpener } from './brackets';
@@ -346,6 +348,13 @@ export default {
           d1ContactStore(env.DB),
           contextFrom(request),
         );
+        if (response) return response;
+      }
+
+      // Analytics (analytics.ts), ahead of the generic handleAdmin dispatch.
+      if (url.pathname === '/api/admin/analytics') {
+        const cache = typeof caches === 'undefined' ? null : caches.default;
+        const response = await handleAdminAnalytics(request, authStore, env.DB, contextFrom(request), cache);
         if (response) return response;
       }
 
