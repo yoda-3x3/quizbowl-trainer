@@ -1,0 +1,432 @@
+/* ===========================================================================
+   Learn tools (Missed Clues, Flashcards, Answer Notes, Question Folders,
+   Weekly Plan, Tournament Prep), the tossup-reveal extras and the profile
+   trackers. Built from theme.css tokens only; mobile-first at 390px.
+   =========================================================================== */
+
+.lt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lt-empty {
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--ink-soft);
+  border-radius: 6px;
+  background: var(--panel-2);
+  padding: 12px 13px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  margin: 0;
+}
+
+.lt-empty strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* A card in a tool list: same surface as the review queue cards. */
+.lt-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lt-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-chip {
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  color: var(--ink);
+  background: var(--panel-2);
+}
+
+.lt-chip--neg {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  color: var(--bad);
+}
+
+.lt-chip--late {
+  border-color: color-mix(in srgb, var(--gold) 55%, var(--line));
+  color: var(--gold);
+}
+
+.lt-clue {
+  margin: 0;
+  font-family: var(--font-read);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.lt-answer {
+  margin: 0;
+  font-family: var(--font-read);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--panel-2);
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+}
+
+.lt-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.lt-row--split {
+  justify-content: space-between;
+}
+
+.lt-meta {
+  font-size: 11px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.lt-textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  font-family: var(--font-read);
+  line-height: 1.45;
+}
+
+/* --- Learn tab tool grid ------------------------------------------------- */
+
+.lt-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 640px) {
+  .lt-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.lt-grid .mode-card {
+  min-width: 0;
+  padding: 12px;
+}
+
+.lt-grid .mode-card__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.lt-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- flashcard ----------------------------------------------------------- */
+
+.lt-flash {
+  min-height: 180px;
+  justify-content: space-between;
+  padding: 14px;
+}
+
+.lt-grades {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.lt-grades .btn {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+/* --- progress bars (Weekly Plan, Tournament Prep, trackers) -------------- */
+
+.lt-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lt-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  align-items: baseline;
+  font-size: 12px;
+}
+
+.lt-bar__name {
+  overflow-wrap: anywhere;
+}
+
+.lt-bar__value {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.lt-bar__track {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.lt-bar__fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width var(--dur-medium) var(--ease-standard);
+}
+
+.lt-bar__fill--good {
+  background: var(--good);
+}
+
+.lt-bar__fill--bad {
+  background: var(--bad);
+}
+
+/* --- Weekly Plan goal steppers ------------------------------------------ */
+
+.lt-goals {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 6px;
+}
+
+.lt-goal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.lt-goal__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lt-goal__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.lt-goal__n {
+  min-width: 26px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-goal .btn {
+  min-width: 30px;
+  padding: 4px 0;
+}
+
+.lt-date {
+  max-width: 200px;
+}
+
+/* --- tossup reveal extras ------------------------------------------------ */
+
+.reveal-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.reveal-extras__note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--gold);
+  background: var(--panel-2);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.reveal-extras__label {
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-right: 6px;
+}
+
+.reveal-extras select {
+  max-width: 100%;
+}
+
+/* --- profile trackers + achievements ------------------------------------ */
+
+.lt-hist {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  align-items: end;
+  height: 72px;
+}
+
+.lt-hist__col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  height: 100%;
+  gap: 3px;
+}
+
+.lt-hist__bar {
+  background: color-mix(in srgb, var(--bad) 70%, var(--panel-2));
+  border-radius: 3px 3px 0 0;
+  min-height: 2px;
+}
+
+.lt-hist__label {
+  font-size: 9.5px;
+  color: var(--ink-soft);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-spark {
+  display: grid;
+  grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.lt-spark svg {
+  width: 100%;
+  height: 26px;
+  overflow: visible;
+}
+
+.lt-spark__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.lt-spark__dot {
+  fill: var(--accent);
+}
+
+.lt-spark__change--good {
+  color: var(--good);
+}
+
+.lt-spark__change--bad {
+  color: var(--bad);
+}
+
+.ach-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.ach {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  text-align: center;
+  min-width: 0;
+}
+
+.ach--earned {
+  border-color: color-mix(in srgb, var(--gold) 55%, var(--line));
+  background: color-mix(in srgb, var(--gold) 8%, var(--panel));
+}
+
+.ach__face {
+  font-size: 22px;
+  line-height: 1.1;
+  color: var(--gold);
+}
+
+.ach__face--kanji {
+  font-family: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'Songti SC', serif;
+  font-weight: 600;
+}
+
+.ach:not(.ach--earned) .ach__face {
+  color: var(--ink-soft);
+  opacity: 0.55;
+}
+
+.ach__label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.ach__desc {
+  font-size: 10px;
+  color: var(--ink-soft);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}

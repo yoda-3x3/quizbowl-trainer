@@ -25,6 +25,7 @@ import { isStarred, star, unstar } from '../data/starred';
 import LiveArtPanel from '../art/LiveArtPanel';
 import LiveEarPanel from '../ear/LiveEarPanel';
 import PracticeSidebar from './PracticeSidebar';
+import RevealExtras from '../learn/components/RevealExtras';
 import {
   Button,
   Sheet,
@@ -621,6 +622,9 @@ export default function Tossup({ onExit, onProtest, source, title = 'Tossups' }:
           </div>
         ) : null}
         </div>
+
+        {/* Learn hooks: your Answer Note for this answer, Save to folder. */}
+        {result && current ? <RevealExtras key={current.id} question={current} /> : null}
 
         {onProtest && result && current ? (
           protestFiled ? (
