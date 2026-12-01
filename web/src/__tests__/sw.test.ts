@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { SEO_PAGES } from '../../seo.config';
 
 const SW = join(process.cwd(), 'dist/sw.js');
 
@@ -194,6 +195,84 @@ describe.skipIf(!existsSync(SW))('service worker', () => {
       mode: 'navigate',
     })) as { body: string };
     expect(res.body).toBe('<!doctype html>');
+  });
+
+  /** A fetch that answers every URL with a body naming it, and records calls. */
+  function echoFetch() {
+    const seen: string[] = [];
+    const fetch = async (req: FakeRequest | string) => {
+      const url = typeof req === 'string' ? req : req.url;
+      seen.push(url);
+      return { ok: true, body: `server:${url}`, clone() { return this; } };
+    };
+    return { seen, fetch };
+  }
+
+  it('sends every SEO page navigation to the server, not the shell (list from seo.config.ts)', async () => {
+    expect(SEO_PAGES.length).toBeGreaterThan(0);
+    for (const page of SEO_PAGES) {
+      const { seen, fetch } = echoFetch();
+      const { onFetch, cache } = loadWorker({ fetch });
+      await cache.put('/index.html', { body: 'shell' });
+      const url = `https://app.example/${page.slug}`;
+      const res = (await route(onFetch, { url, mode: 'navigate' })) as { body: string };
+      expect(res.body).toBe(`server:${url}`);
+      expect(seen).toEqual([url]);
+      // Cached for offline, under the page's own URL.
+      expect(cache.store.get(url)).toBe(`server:${url}`);
+    }
+  });
+
+  it('accepts the trailing-slash and .html spellings of an SEO page', async () => {
+    for (const path of ['/how-quizbowl-works/', '/how-quizbowl-works.html']) {
+      const { seen, fetch } = echoFetch();
+      const { onFetch } = loadWorker({ fetch });
+      const url = `https://app.example${path}`;
+      const res = (await route(onFetch, { url, mode: 'navigate' })) as { body: string };
+      expect(res.body).toBe(`server:${url}`);
+      expect(seen).toEqual([url]);
+    }
+  });
+
+  it('serves a cached SEO page offline, then the shell if the page was never cached', async () => {
+    const offline = async () => {
+      throw new TypeError('offline');
+    };
+    const cachedPage = loadWorker({ fetch: offline });
+    const url = 'https://app.example/for-coaches';
+    await cachedPage.cache.put({ url, method: 'GET', mode: 'navigate' }, { body: 'coaches page' });
+    await cachedPage.cache.put('/index.html', { body: 'shell' });
+    const hit = (await route(cachedPage.onFetch, { url, mode: 'navigate' })) as { body: string };
+    expect(hit.body).toBe('coaches page');
+
+    const cold = loadWorker({ fetch: offline });
+    await cold.cache.put('/index.html', { body: 'shell' });
+    const miss = (await route(cold.onFetch, { url, mode: 'navigate' })) as { body: string };
+    expect(miss.body).toBe('shell');
+  });
+
+  it('lets a navigation to robots.txt, sitemap.xml or the OG image reach the file', async () => {
+    for (const path of ['/robots.txt', '/sitemap.xml', '/og-image.png']) {
+      const { seen, fetch } = echoFetch();
+      const { onFetch } = loadWorker({ fetch });
+      const url = `https://app.example${path}`;
+      const res = (await route(onFetch, { url, mode: 'navigate' })) as { body: string };
+      expect(res.body).toBe(`server:${url}`);
+      expect(seen).toEqual([url]);
+    }
+  });
+
+  it('still answers the root and app-ish paths with the shell', async () => {
+    for (const path of ['/', '/index.html', '/how-quizbowl-works-not-a-page', '/?r=1']) {
+      const { seen, fetch } = echoFetch();
+      const { onFetch } = loadWorker({ fetch });
+      const res = (await route(onFetch, {
+        url: `https://app.example${path}`,
+        mode: 'navigate',
+      })) as { body: string };
+      expect(res.body).toBe('server:/');
+      expect(seen).toEqual(['/']);
+    }
   });
 
   it('keeps its hands off POSTs, /api and other origins', async () => {

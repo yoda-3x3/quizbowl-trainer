@@ -5,10 +5,56 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0a08" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf6ec" />
+    <!--
+      SEO and link previews. The SITE_ORIGIN placeholders are filled at build
+      time from seo.config.ts (the seoPages plugin in vite.config.ts); change
+      the domain there, not here.
+    -->
     <meta
       name="description"
-      content="Quizbowl and Ohio Academic Competition practice: pyramidal tossups, bonuses, ear training and OAC matches."
+      content="Free quizbowl and Ohio Academic Competition (OAC) practice: pyramidal tossups, bonuses, live buzzer rooms with friends and ranked play."
     />
+    <link rel="canonical" href="%SITE_ORIGIN%/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Quizbowl Trainer" />
+    <meta property="og:title" content="Quizbowl Trainer — free quizbowl &amp; OAC practice online" />
+    <meta
+      property="og:description"
+      content="Free quizbowl and Ohio Academic Competition (OAC) practice: pyramidal tossups, bonuses, live buzzer rooms with friends and ranked play."
+    />
+    <meta property="og:url" content="%SITE_ORIGIN%/" />
+    <meta property="og:image" content="%SITE_ORIGIN%/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Quizbowl Trainer: free quizbowl and OAC practice with tossups, bonuses, live buzzer rooms and ranked play"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Quizbowl Trainer — free quizbowl &amp; OAC practice online" />
+    <meta
+      name="twitter:description"
+      content="Free quizbowl and Ohio Academic Competition (OAC) practice: pyramidal tossups, bonuses, live buzzer rooms with friends and ranked play."
+    />
+    <meta name="twitter:image" content="%SITE_ORIGIN%/og-image.png" />
+    <meta
+      name="twitter:image:alt"
+      content="Quizbowl Trainer: free quizbowl and OAC practice with tossups, bonuses, live buzzer rooms and ranked play"
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Quizbowl Trainer",
+        "url": "%SITE_ORIGIN%/",
+        "description": "Free quizbowl and Ohio Academic Competition (OAC) practice: pyramidal tossups, bonuses, live buzzer rooms with friends and ranked play.",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Web",
+        "inLanguage": "en",
+        "image": "%SITE_ORIGIN%/og-image.png",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!--
@@ -31,7 +77,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Quizbowl" />
-    <title>Quizbowl Trainer</title>
+    <title>Quizbowl Trainer — free quizbowl &amp; OAC practice online</title>
     <script>
       // Self-heal: if a same-origin script or stylesheet fails to load (stuck
       // service worker serving stale HTML that points at hashed assets this
@@ -76,6 +122,21 @@
     </script>
   </head>
   <body>
+    <noscript>
+      <div style="max-width: 40rem; margin: 0 auto; padding: 24px 16px; line-height: 1.6">
+        <h1>Quizbowl Trainer</h1>
+        <p>
+          Free quizbowl and Ohio Academic Competition practice in your browser:
+          pyramidal tossups read word by word, bonuses, live buzzer rooms with
+          friends, ranked Quick Play and tournaments. The app needs JavaScript
+          turned on; these guides work without it.
+        </p>
+        <!-- The placeholder below becomes one <li> per page in seo.config.ts. -->
+        <ul>
+          %SEO_PAGE_LINKS%
+        </ul>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
