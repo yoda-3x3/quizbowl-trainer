@@ -49,6 +49,7 @@ import { useMyRank } from './myRank';
 import Profile from './screens/Profile';
 import Leaderboard from './screens/Leaderboard';
 import { closeProfile, useProfileRoute, useStatsSync } from './profile';
+import { useUserDataSync } from './userData';
 import Terms, { closeTerms, useTermsRoute } from './screens/Terms';
 import TermsGate from './TermsGate';
 import Contact from './screens/Contact';
@@ -89,6 +90,7 @@ export default function App() {
   const termsOpen = useTermsRoute();
   const contactOpen = useContactRoute();
   useStatsSync(auth.user?.id);
+  useUserDataSync(auth.user?.id, auth.loading);
 
   // Every screen change slides the new page in: forward from a later tab or
   // into a practice mode, back to an earlier tab or out to the practice home.
