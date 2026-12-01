@@ -35,7 +35,11 @@ export type PracticeMode =
   | 'vision'
   | 'import'
   | 'oac'
-  | 'research';
+  | 'research'
+  | 'lightning'
+  | 'firstlines'
+  | 'fastcalc'
+  | 'coach';
 
 interface ModeCard {
   mode: PracticeMode;
@@ -73,6 +77,26 @@ const MODES: readonly ModeCard[] = [
     mode: 'oac',
     title: 'OAC match',
     body: 'Ohio Academic Competition format: directed questions, the alphabet round, then tossups.',
+  },
+  {
+    mode: 'lightning',
+    title: 'Lightning',
+    body: 'Sixty seconds of giveaways. Name as many answers from the last clue as you can.',
+  },
+  {
+    mode: 'firstlines',
+    title: 'First Lines',
+    body: 'Only the opening sentence. Answer from the hardest clue, then see the rest.',
+  },
+  {
+    mode: 'coach',
+    title: 'Coach Mode',
+    body: 'One clue at a time, at your pace. Buzz when sure and see which clue you know it on.',
+  },
+  {
+    mode: 'fastcalc',
+    title: 'Fast Calculations',
+    body: 'Sixty seconds of quick math: products, percentages, slopes, polygon angles, unit conversions.',
   },
   {
     mode: 'import',
@@ -126,6 +150,10 @@ export default function Home({ onStart, onOpenSettings }: HomeProps) {
         v: () => onStart('vision'),
         o: () => onStart('oac'),
         i: () => onStart('import'),
+        l: () => onStart('lightning'),
+        f: () => onStart('firstlines'),
+        c: () => onStart('coach'),
+        m: () => onStart('fastcalc'),
       }),
       [onStart],
     ),
