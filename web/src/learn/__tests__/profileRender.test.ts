@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import AchievementsSheet, { AchievementGrid } from '../components/Achievements';
 import { BuzzTrackerSheet, GapFinderSheet, NegCheckSheet } from '../components/ProfileTrackers';
-import { ACHIEVEMENTS } from '../../../workers/room/achievements';
+import { ACHIEVEMENTS, PUBLIC_ACHIEVEMENTS } from '../../../workers/room/achievements';
 import { DEFAULT_SETTINGS, normalizeSettings, updateSettings } from '../../ui';
 import { __resetSettings } from '../../ui/useSettings';
 import { ev } from './fixtures';
@@ -18,15 +18,23 @@ describe('achievements on a profile', () => {
   const earned = [
     { id: 'heard-100', unlocked_at: 1_800_000_000_000 },
     { id: 'power-1', unlocked_at: 1_800_000_000_000 },
+    { id: 'win-1', unlocked_at: 1_800_000_000_000 },
     { id: 'retired-id', unlocked_at: 1 },
   ];
 
-  it('a public profile lists only what was earned', () => {
+  it('a public profile lists only the earned match-result achievements', () => {
     const html = clean(renderToString(createElement(AchievementsSheet, { earned, isMe: false })));
-    expect(html).toContain('First hundred');
-    expect(html).toContain('First power');
-    expect(html).not.toContain('A thousand heard');
-    expect(html).toContain(`2 / ${ACHIEVEMENTS.length}`);
+    expect(html).toContain('First win');
+    // Practice-stat achievements are owner-only, even if a server sent them.
+    expect(html).not.toContain('First hundred');
+    expect(html).not.toContain('First power');
+    expect(html).not.toContain('Ten wins');
+    expect(html).toContain(`1 / ${PUBLIC_ACHIEVEMENTS.length}`);
+  });
+
+  it('your own profile counts against the whole catalogue', () => {
+    const html = clean(renderToString(createElement(AchievementsSheet, { earned, isMe: true })));
+    expect(html).toContain(`/ ${ACHIEVEMENTS.length}`);
   });
 
   it('an empty public profile says so', () => {
@@ -64,7 +72,7 @@ describe('achievements on a profile', () => {
     expect(normalizeSettings({ achievementGlyphs: 'emoji' }).achievementGlyphs).toBe('icons');
     updateSettings({ achievementGlyphs: 'kanji' });
     const html = renderToString(createElement(AchievementsSheet, { earned, isMe: false }));
-    expect(html).toContain('百');
+    expect(html).toContain('勝');
   });
 });
 

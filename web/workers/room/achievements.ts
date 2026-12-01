@@ -98,6 +98,35 @@ export function achievementById(id: string): AchievementDef | undefined {
   return BY_ID.get(id);
 }
 
+/**
+ * Stats whose inputs exist on equal terms for every account: match results
+ * (player_ratings.wins, finished Quick Play matches). Practice stats (heard,
+ * correct, powers, day streaks, categories) come from synced attempts, which
+ * not every account writes, so an achievement built on them would make
+ * accounts without attempts stand out. Those are shown to the account's
+ * owner only (GET /api/me/achievements); every other viewer gets just the
+ * achievements below, through the same filter for every account.
+ */
+export const PUBLIC_ACHIEVEMENT_STATS: ReadonlySet<keyof AchievementStats> = new Set<keyof AchievementStats>([
+  'ratedWins',
+  'quickPlayWins',
+]);
+
+export function isPublicAchievement(a: AchievementDef): boolean {
+  return PUBLIC_ACHIEVEMENT_STATS.has(a.stat);
+}
+
+/** The achievements anyone may see on anyone's profile, in catalogue order. */
+export const PUBLIC_ACHIEVEMENTS: readonly AchievementDef[] = ACHIEVEMENTS.filter(isPublicAchievement);
+
+/** Keeps only the public achievements (and drops unknown ids), preserving order. */
+export function publicAchievements<T extends { id: string }>(earned: readonly T[]): T[] {
+  return earned.filter((e) => {
+    const a = BY_ID.get(e.id);
+    return a !== undefined && isPublicAchievement(a);
+  });
+}
+
 function count(n: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }

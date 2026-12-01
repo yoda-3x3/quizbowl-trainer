@@ -1,7 +1,9 @@
 /**
- * Achievements on a profile. Every profile shows the achievements it has
- * earned (the server decides, by one rule for every account). Your own
- * profile also shows the ones still ahead, with progress toward each.
+ * Achievements on a profile. Every profile shows the match-result
+ * achievements it has earned (the server decides, by one rule and one public
+ * filter for every account). Your own profile also shows your practice-stat
+ * achievements and the ones still ahead, with progress toward each; those
+ * come from /api/me/achievements and are never shown to anyone else.
  * Settings → Theme picks the face: symbols or kanji-style glyphs.
  */
 
@@ -9,7 +11,9 @@ import { useEffect, useState } from 'react';
 import { Sheet, useSettings, type AchievementGlyphs } from '../../ui';
 import {
   ACHIEVEMENTS,
+  PUBLIC_ACHIEVEMENTS,
   achievementById,
+  publicAchievements,
   progressToward,
   type AchievementDef,
   type AchievementStats,
@@ -96,11 +100,14 @@ export default function AchievementsSheet({ earned, isMe }: { earned: EarnedRow[
     };
   }, [isMe]);
 
-  const rows = mine?.achievements ?? earned;
+  // Someone else's profile (or yours before /api/me/achievements answers)
+  // shows only the public, match-result achievements.
+  const rows = isMe && mine ? mine.achievements : publicAchievements(earned);
   const count = rows.filter((r) => achievementById(r.id)).length;
+  const total = isMe ? ACHIEVEMENTS.length : PUBLIC_ACHIEVEMENTS.length;
 
   return (
-    <Sheet title="Achievements" aside={<span className="tiny muted">{count} / {ACHIEVEMENTS.length}</span>}>
+    <Sheet title="Achievements" aside={<span className="tiny muted">{count} / {total}</span>}>
       {count === 0 && !(isMe && mine) ? (
         <p className="tiny muted">
           {isMe
@@ -113,7 +120,8 @@ export default function AchievementsSheet({ earned, isMe }: { earned: EarnedRow[
       {isMe ? (
         <p className="tiny muted">
           Earned from your synced stats: questions heard, correct answers, powers, days in a row,
-          categories and match wins. Switch between icons and kanji in Settings → Theme.
+          categories and match wins. Others see only your match-win achievements. Switch between
+          icons and kanji in Settings → Theme.
         </p>
       ) : null}
     </Sheet>

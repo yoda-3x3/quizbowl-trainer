@@ -9,10 +9,12 @@ import { d1RatingStore } from '../ratings';
 import { d1ProfileStore, handleProfiles } from '../profile';
 import {
   ACHIEVEMENTS,
+  PUBLIC_ACHIEVEMENTS,
   bestStreak,
   earnedAchievements,
   nextUp,
   progressToward,
+  publicAchievements,
   type AchievementStats,
 } from '../achievements';
 import {
@@ -115,6 +117,30 @@ describe('achievements (pure)', () => {
       ratedWins: 3,
       quickPlayWins: 1,
     });
+  });
+});
+
+describe('public achievements (pure)', () => {
+  it('are exactly the match-result ones', () => {
+    expect(PUBLIC_ACHIEVEMENTS.length).toBeGreaterThan(0);
+    expect(PUBLIC_ACHIEVEMENTS.every((a) => a.stat === 'ratedWins' || a.stat === 'quickPlayWins')).toBe(true);
+    expect(ACHIEVEMENTS.filter((a) => a.stat === 'ratedWins' || a.stat === 'quickPlayWins')).toEqual(
+      PUBLIC_ACHIEVEMENTS,
+    );
+  });
+
+  it('publicAchievements drops practice-stat and unknown ids, keeping order and fields', () => {
+    const rows = [
+      { id: 'heard-100', unlocked_at: 1 },
+      { id: 'win-1', unlocked_at: 2 },
+      { id: 'streak-3', unlocked_at: 3 },
+      { id: 'retired', unlocked_at: 4 },
+      { id: 'qp-1', unlocked_at: 5 },
+    ];
+    expect(publicAchievements(rows)).toEqual([
+      { id: 'win-1', unlocked_at: 2 },
+      { id: 'qp-1', unlocked_at: 5 },
+    ]);
   });
 });
 
@@ -292,6 +318,51 @@ describe('achievements (D1)', () => {
     expect(bp.achievements).toEqual(hp.achievements);
     expect(bp).not.toHaveProperty('role');
     expect(bp).not.toHaveProperty('is_bot');
+  });
+
+  it('public profiles list identical achievements for a bot and a practising human with the same match record', async () => {
+    const human = addUser(t, 'hugh');
+    const loser = addUser(t, 'lou');
+    const bot = someBot(t);
+    // The human has a big practice history; the bot has none.
+    seedAttempts(human.id, [0, 1, 2, 3, 4, 5, 6, 7], 20);
+    // Same rating record for both.
+    const setRating = t.raw.prepare(
+      'INSERT OR REPLACE INTO player_ratings (user_id, elo, wins, losses, updated_at) VALUES (?, 1350, 12, 3, ?)',
+    );
+    setRating.run(human.id, T0);
+    setRating.run(bot.id, T0);
+    // Same Quick Play record for both.
+    const qp = t.raw.prepare(
+      `INSERT INTO quickplay_matches (kind, rated, entrant_a_user_id, entrant_b_user_id, winner_user_id, state, created_at, finished_at)
+       VALUES ('public', 1, ?, ?, ?, 'finished', ?, ?)`,
+    );
+    for (const winner of [human.id, bot.id]) qp.run(loser.id, winner, winner, T0, T0);
+
+    const profileOf = async (id: number) => {
+      const res = await handleProfiles(
+        req(`/api/profile/${id}`, null),
+        d1Store(t.db),
+        d1RatingStore(t.db),
+        d1ProfileStore(t.db),
+        { ip: '1.1.1.1', colo: 'local', now },
+        async (uid) => (await resolveAchievements(d1UserDataStore(t.db), uid, now)).achievements,
+      );
+      expect(res?.status).toBe(200);
+      return ((await res!.json()) as { profile: { achievements: Array<{ id: string; unlocked_at: number }> } })
+        .profile;
+    };
+    const hp = await profileOf(human.id);
+    const bp = await profileOf(bot.id);
+    expect(hp.achievements.map((a) => a.id)).toEqual(['win-1', 'win-10', 'qp-1']);
+    expect(bp.achievements).toEqual(hp.achievements);
+
+    // A signed-in human viewing their own profile still gets the practice ones.
+    const mine = await call('/api/me/achievements', human.cookie);
+    const mineIds = mine.body.achievements.map((x: { id: string }) => x.id);
+    expect(mineIds).toEqual(expect.arrayContaining(['heard-100', 'power-1', 'streak-7', 'win-10', 'qp-1']));
+    // ...and those never leak onto the public profile, even after they're recorded.
+    expect((await profileOf(human.id)).achievements).toEqual(hp.achievements);
   });
 
   it('a profile without a resolver still answers, with no achievements', async () => {
