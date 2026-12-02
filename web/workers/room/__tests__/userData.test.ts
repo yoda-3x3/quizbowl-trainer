@@ -324,7 +324,7 @@ describe('achievements (D1)', () => {
     const human = addUser(t, 'hugh');
     const loser = addUser(t, 'lou');
     const bot = someBot(t);
-    // The human has a big practice history; the bot has none.
+    // The human has a big practice history; the bot's (0020 backfill) differs.
     seedAttempts(human.id, [0, 1, 2, 3, 4, 5, 6, 7], 20);
     // Same rating record for both.
     const setRating = t.raw.prepare(
