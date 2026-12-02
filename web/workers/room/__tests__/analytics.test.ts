@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { d1Store } from '../auth';
-import { DAY_MS, handleAdminAnalytics, type AnalyticsReport } from '../analytics';
+import { DAY_MS, MINUTE_MS, handleAdminAnalytics, type AnalyticsReport } from '../analytics';
 import { addUser, makeTestDb, req, someBot, T0, type TestDb } from './chatTestDb';
 
 const NOW = T0; // a UTC-midnight-agnostic fixed clock
@@ -161,6 +161,64 @@ describe('ranges', () => {
     const q = (await get(t, '/api/admin/analytics?days=90', admin.cookie)).body;
     expect(q.users.newInRange).toBe(2); // alice + bob
     expect(q.users.terms.never).toBe(1); // bob
+    expect(q.range.unit).toBe('day');
+    expect(q.range.trailing).toBe(7);
+  });
+
+  it('buckets by minute for minutes=60|1440', async () => {
+    const { t, admin, alice, bob } = setup();
+    const THIS_MIN = Math.floor(NOW / MINUTE_MS) * MINUTE_MS;
+    attempt(t, alice.id, THIS_MIN + 5, { correct: 1 });
+    attempt(t, alice.id, THIS_MIN - 3 * MINUTE_MS + 10);
+    attempt(t, bob.id, THIS_MIN - 10 * MINUTE_MS);
+    attempt(t, bob.id, THIS_MIN - 2 * 60 * MINUTE_MS); // outside the hour, inside the day
+    message(t, bob.id, 'lobby', THIS_MIN - MINUTE_MS);
+
+    const h = (await get(t, '/api/admin/analytics?minutes=60', admin.cookie)).body;
+    expect(h.range).toMatchObject({ unit: 'minute', bucketMs: MINUTE_MS, trailing: 15, days: 0 });
+    expect(h.range.dayStarts).toHaveLength(60);
+    expect(h.range.dayStarts[59]).toBe(THIS_MIN);
+    expect(h.play.tossupsPerDay[59]).toBe(1);
+    expect(h.play.tossupsPerDay[56]).toBe(1);
+    expect(h.play.tossupsPerDay[49]).toBe(1);
+    expect(h.play.tossups.heard).toBe(3);
+    expect(h.chat.messagesPerDay.lobby[58]).toBe(1);
+    expect(h.users.dau[59]).toBe(1); // alice this minute
+    expect(h.users.wau[59]).toBe(2); // alice + bob in the trailing 15 minutes
+    expect(h.users.activeInRange).toBe(2);
+    expect(h.users.retention.d1.cohort).toBe(0);
+
+    const d = (await get(t, '/api/admin/analytics?minutes=1440', admin.cookie)).body;
+    expect(d.range.dayStarts).toHaveLength(1440);
+    expect(d.play.tossups.heard).toBe(4);
+    expect(d.play.tossupsPerDay[1439 - 120]).toBe(1);
+  });
+
+  it('rejects bad minute ranges and mixing days with minutes', async () => {
+    const { t, admin } = setup();
+    expect((await get(t, '/api/admin/analytics?minutes=30', admin.cookie)).status).toBe(400);
+    expect((await get(t, '/api/admin/analytics?minutes=60&days=7', admin.cookie)).status).toBe(400);
+  });
+
+  it('caches minute views apart from day views, for 30 seconds', async () => {
+    const { t, admin } = setup();
+    const puts: Array<[string, string | null]> = [];
+    const cache = {
+      async match() {
+        return undefined;
+      },
+      async put(k: Request, r: Response) {
+        puts.push([k.url, r.headers.get('cache-control')]);
+      },
+    } as unknown as Cache;
+    const call = (path: string) =>
+      handleAdminAnalytics(req(path, admin.cookie), d1Store(t.db), t.db, { ip: '', colo: '', now: NOW }, cache);
+    await call('/api/admin/analytics?minutes=60');
+    await call('/api/admin/analytics?days=7');
+    expect(puts[0]![0]).toContain('minutes=60');
+    expect(puts[0]![1]).toBe('public, max-age=30');
+    expect(puts[1]![0]).toContain('days=7');
+    expect(puts[1]![1]).toBe('public, max-age=300');
   });
 
   it('computes D1/D7 retention from activity N days after signup', async () => {

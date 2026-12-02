@@ -1,14 +1,22 @@
 /**
- * Admin analytics: GET /api/admin/analytics?days=7|30|90&bots=0|1[&fresh=1]
+ * Admin analytics:
+ *   GET /api/admin/analytics?days=7|30|90&bots=0|1[&fresh=1]      per UTC day
+ *   GET /api/admin/analytics?minutes=60|1440&bots=0|1[&fresh=1]   per minute
  *
  * Everything is computed from tables that already exist; there is no event
- * log of its own. Day buckets are UTC days (`ms / 86400000`), and the range is
- * the last `days` UTC days including today.
+ * log of its own. Buckets are `ms / bucketMs`: UTC days for `days`, minutes for
+ * `minutes`. The range is the last `days` (or `minutes`) buckets including the
+ * current one. The `*PerDay` series and `range.dayStarts` hold one entry per
+ * bucket whichever the unit is (`range.unit`).
+ *
+ * Minute views: "WAU" becomes users active in the trailing 15 minutes, and
+ * retention (a days-after-signup measure) is not computed (cohorts of 0).
  *
  * Fast path: every query runs in ONE `db.batch([...])` round trip, each one an
  * indexed timestamp range grouped by day in SQL (indexes: migration
  * 0019_analytics_indexes.sql). The finished JSON is kept in the Workers cache
- * for 5 minutes per (days, bots); `fresh=1` recomputes and overwrites it. The
+ * for 5 minutes per (days, bots), 30 seconds per (minutes, bots); `fresh=1`
+ * recomputes and overwrites it. The
  * response says which with `X-Analytics-Cache: hit|miss`.
  *
  * Humans only by default: every per-user metric filters on users.role !=
@@ -31,11 +39,25 @@ import { CHAT_SURFACES, type AnalyticsReport, type ChatSurface, type Retention }
 export { CHAT_SURFACES, type AnalyticsReport, type ChatSurface, type Retention };
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
+export const MINUTE_MS = 60 * 1000;
 export const ANALYTICS_RANGES = [7, 30, 90] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
+export const ANALYTICS_MINUTE_RANGES = [60, 1440] as const;
+export type AnalyticsMinuteRange = (typeof ANALYTICS_MINUTE_RANGES)[number];
+
+/** A report window: `count` buckets of one day or one minute. */
+export type AnalyticsWindow =
+  | { unit: 'day'; count: AnalyticsRange }
+  | { unit: 'minute'; count: AnalyticsMinuteRange };
+
+/** Bucket length in ms, and how many buckets the trailing "active" series spans. */
+export function windowShape(unit: AnalyticsWindow['unit']): { bucketMs: number; trailing: number } {
+  return unit === 'day' ? { bucketMs: DAY_MS, trailing: 7 } : { bucketMs: MINUTE_MS, trailing: 15 };
+}
 
 /** How long a computed report is served from the Workers cache. */
 export const ANALYTICS_CACHE_SECONDS = 300;
+export const ANALYTICS_MINUTE_CACHE_SECONDS = 30;
 
 export const OMITTED_METRICS: string[] = [
   'Page views and visitors: see Cloudflare Web Analytics.',
@@ -66,9 +88,17 @@ function who(col: string, bots: boolean): string {
  * timestamp range and groups by day in SQL; the bot filter is a
  * non-correlated `IN (SELECT id ...)`, evaluated once per statement.
  */
-export function buildAnalyticsQueries(o: { from: number; to: number; actFrom: number; now: number; bots: boolean }) {
+export function buildAnalyticsQueries(o: {
+  from: number;
+  to: number;
+  actFrom: number;
+  now: number;
+  bots: boolean;
+  /** Bucket length (ms); a day unless given. */
+  bucketMs?: number;
+}) {
   const { from, to, actFrom, now, bots } = o;
-  const D = `${DAY_MS}`;
+  const D = `${Math.floor(o.bucketMs ?? DAY_MS)}`;
   const userFilter = bots ? '1=1' : "role != 'bot'";
   const botIds = "(SELECT id FROM users WHERE role = 'bot')";
   const botKeys = "(SELECT 'u:' || id FROM users WHERE role = 'bot')";
@@ -81,8 +111,8 @@ export function buildAnalyticsQueries(o: { from: number; to: number; actFrom: nu
       to,
     ),
     // Activity = a practice attempt, a chat message, a Quick Play match or a
-    // tournament attempt. From 6 days before the range so WAU on day 1 has its
-    // full trailing week.
+    // tournament attempt. From before the range (6 days, or 14 minutes) so the
+    // trailing series has its full window on the first bucket.
     activity: q(
       `SELECT DISTINCT u, d FROM (
           SELECT user_id AS u, at / ${D} AS d FROM stat_attempts WHERE at >= ?1 AND at < ?2
@@ -191,14 +221,18 @@ export function buildAnalyticsQueries(o: { from: number; to: number; actFrom: nu
 
 export async function computeAnalytics(
   db: D1Database,
-  opts: { days: AnalyticsRange; bots: boolean; now: number },
+  opts: { days: AnalyticsRange; bots: boolean; now: number } | { window: AnalyticsWindow; bots: boolean; now: number },
 ): Promise<AnalyticsReport> {
-  const { days, bots, now } = opts;
-  const today = Math.floor(now / DAY_MS);
+  const { bots, now } = opts;
+  const win: AnalyticsWindow = 'window' in opts ? opts.window : { unit: 'day', count: opts.days };
+  const { bucketMs, trailing } = windowShape(win.unit);
+  // `days` / `today` / `firstDay` below name buckets of either unit.
+  const days = win.count;
+  const today = Math.floor(now / bucketMs);
   const firstDay = today - days + 1;
-  const from = firstDay * DAY_MS;
-  const to = (today + 1) * DAY_MS; // exclusive
-  const dayStarts = Array.from({ length: days }, (_, i) => (firstDay + i) * DAY_MS);
+  const from = firstDay * bucketMs;
+  const to = (today + 1) * bucketMs; // exclusive
+  const dayStarts = Array.from({ length: days }, (_, i) => (firstDay + i) * bucketMs);
   const fill = (rs: Row[]): number[] => {
     const out = new Array<number>(days).fill(0);
     for (const r of rs) {
@@ -209,7 +243,7 @@ export async function computeAnalytics(
   };
 
   // One round trip: every statement in a single D1 batch.
-  const queries = buildAnalyticsQueries({ from, to, actFrom: from - 6 * DAY_MS, now, bots });
+  const queries = buildAnalyticsQueries({ from, to, actFrom: from - (trailing - 1) * bucketMs, now, bots, bucketMs });
   const keys = Object.keys(queries) as Array<keyof typeof queries>;
   const results = await db.batch<Row>(keys.map((k) => db.prepare(queries[k].sql).bind(...queries[k].params)));
   const R = Object.fromEntries(keys.map((k, i) => [k, results[i]?.results ?? []])) as Record<
@@ -233,13 +267,15 @@ export async function computeAnalytics(
   const dau = dayStarts.map((_, i) => byDay.get(firstDay + i)?.size ?? 0);
   const wau = dayStarts.map((_, i) => {
     const s = new Set<number>();
-    for (let k = 0; k < 7; k++) for (const u of byDay.get(firstDay + i - k) ?? []) s.add(u);
+    for (let k = 0; k < trailing; k++) for (const u of byDay.get(firstDay + i - k) ?? []) s.add(u);
     return s.size;
   });
   const inRange = new Set<number>();
   for (let d = firstDay; d <= today; d++) for (const u of byDay.get(d) ?? []) inRange.add(u);
 
   const retention = (n: number): Retention => {
+    // Days after signup: not meaningful on minute buckets.
+    if (win.unit !== 'day') return { cohort: 0, retained: 0 };
     let cohort = 0;
     let retained = 0;
     for (const r of signupRows) {
@@ -262,7 +298,7 @@ export async function computeAnalytics(
 
   return {
     generatedAt: now,
-    range: { days, bots, from, to, dayStarts },
+    range: { days: win.unit === 'day' ? days : 0, unit: win.unit, bucketMs, trailing, bots, from, to, dayStarts },
     users: {
       total: num(first('total').n),
       newInRange: signupRows.length,
@@ -337,9 +373,10 @@ function reportResponse(body: string, state: 'hit' | 'miss'): Response {
   });
 }
 
-/** Synthetic cache key per (days, bots); not a real, fetchable URL. */
-export function analyticsCacheKey(days: number, bots: boolean): Request {
-  return new Request(`https://analytics.cache.internal/v1?days=${days}&bots=${bots ? 1 : 0}`);
+/** Synthetic cache key per (days, bots) or (minutes, bots); not a real, fetchable URL. */
+export function analyticsCacheKey(count: number, bots: boolean, unit: AnalyticsWindow['unit'] = 'day'): Request {
+  const range = unit === 'day' ? `days=${count}` : `minutes=${count}`;
+  return new Request(`https://analytics.cache.internal/v1?${range}&bots=${bots ? 1 : 0}`);
 }
 
 /**
@@ -364,21 +401,34 @@ export async function handleAdminAnalytics(
   if (me.role !== 'admin') return json({ error: 'admin only' }, 403);
   if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
-  const days = Number(url.searchParams.get('days') ?? '7');
-  if (!(ANALYTICS_RANGES as readonly number[]).includes(days)) {
-    return json({ error: 'days must be 7, 30 or 90' }, 400);
+  let win: AnalyticsWindow;
+  const minutesRaw = url.searchParams.get('minutes');
+  if (minutesRaw !== null) {
+    if (url.searchParams.has('days')) return json({ error: 'pass days or minutes, not both' }, 400);
+    const minutes = Number(minutesRaw);
+    if (!(ANALYTICS_MINUTE_RANGES as readonly number[]).includes(minutes)) {
+      return json({ error: 'minutes must be 60 or 1440' }, 400);
+    }
+    win = { unit: 'minute', count: minutes as AnalyticsMinuteRange };
+  } else {
+    const days = Number(url.searchParams.get('days') ?? '7');
+    if (!(ANALYTICS_RANGES as readonly number[]).includes(days)) {
+      return json({ error: 'days must be 7, 30 or 90' }, 400);
+    }
+    win = { unit: 'day', count: days as AnalyticsRange };
   }
   const botsRaw = url.searchParams.get('bots') ?? '0';
   if (botsRaw !== '0' && botsRaw !== '1') return json({ error: 'bots must be 0 or 1' }, 400);
   const bots = botsRaw === '1';
-  const key = analyticsCacheKey(days, bots);
+  const key = analyticsCacheKey(win.count, bots, win.unit);
+  const ttl = win.unit === 'day' ? ANALYTICS_CACHE_SECONDS : ANALYTICS_MINUTE_CACHE_SECONDS;
 
   if (cache && url.searchParams.get('fresh') !== '1') {
     const hit = await cache.match(key).catch(() => undefined);
     if (hit) return reportResponse(await hit.text(), 'hit');
   }
 
-  const body = JSON.stringify(await computeAnalytics(db, { days: days as AnalyticsRange, bots, now: ctx.now }));
+  const body = JSON.stringify(await computeAnalytics(db, { window: win, bots, now: ctx.now }));
   if (cache) {
     await cache
       .put(
@@ -386,7 +436,7 @@ export async function handleAdminAnalytics(
         new Response(body, {
           headers: {
             'content-type': 'application/json',
-            'cache-control': `public, max-age=${ANALYTICS_CACHE_SECONDS}`,
+            'cache-control': `public, max-age=${ttl}`,
           },
         }),
       )
