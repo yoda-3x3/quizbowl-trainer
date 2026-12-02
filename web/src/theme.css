@@ -134,6 +134,12 @@ input {
      anchor every child inherits the default dark theme's ink. */
   background: var(--bg);
   color: var(--ink);
+  /* The screen slide (below) starts the page 36px to the right. Without a
+     clip that overflow widens the document, and mobile browsers then grow
+     the layout viewport to fit it and keep it (390px phone -> 426px page,
+     tab bar and badge included). `clip`, not `hidden`: no scroll container,
+     so sticky headers inside still stick. */
+  overflow-x: clip;
 }
 
 /* Wraps whichever tab is active (see App.tsx) so switching tabs replays a
