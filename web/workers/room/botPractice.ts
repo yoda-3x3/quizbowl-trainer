@@ -333,6 +333,9 @@ export function sessionEvents(p: PracticePersona, s: PracticeSession): AttemptEv
   return out;
 }
 
+/** Longest a session can run (15 tossups at <= 55 s, or 4 bonuses), with room to spare. */
+export const MAX_SESSION_MS = 20 * 60 * 1000;
+
 /**
  * Every event of the sessions a bot finished in (from, to], skipping sessions
  * that began before `notBefore` (a join date). Pure.
@@ -347,7 +350,7 @@ export function practiceBetween(
   if (to <= from) return out;
   for (let d = localDayOf(p, from) - 1; d <= localDayOf(p, to); d++) {
     for (const s of sessionsOnDay(p, d)) {
-      if (s.start < notBefore) continue;
+      if (s.start < notBefore || s.start > to || s.start + MAX_SESSION_MS <= from) continue;
       const events = sessionEvents(p, s);
       const end = events[events.length - 1]?.at ?? s.start;
       if (end > from && end <= to) out.push(...events);
@@ -359,6 +362,19 @@ export function practiceBetween(
 // ---------------------------------------------------------------------------
 // Cron
 // ---------------------------------------------------------------------------
+
+const personaCache = new Map<string, PracticePersona>();
+
+/** practicePersona, memoised per isolate (it is pure). */
+function cachedPersona(bot: PracticeBot): PracticePersona {
+  const key = `${bot.username}|${bot.strength}|${bot.matches}|${bot.theme ?? ''}`;
+  let p = personaCache.get(key);
+  if (!p) {
+    p = practicePersona(bot);
+    personaCache.set(key, p);
+  }
+  return p;
+}
 
 export interface BotPracticeBatch {
   userId: number;
@@ -385,7 +401,7 @@ export function botPracticeTick(
     .sort((a, b) => mix(hash32(a.username), to) - mix(hash32(b.username), to));
   for (const b of ordered) {
     if (out.length >= max) break;
-    const events = practiceBetween(practicePersona(practiceBotFor(b)), from, to);
+    const events = practiceBetween(cachedPersona(practiceBotFor(b)), from, to);
     if (events.length === 0) continue;
     const rows = events
       .map((e) => toStatAttempt(e, now))
