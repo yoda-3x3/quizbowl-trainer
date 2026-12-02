@@ -2,10 +2,14 @@
  * Admin Analytics tab: usage computed by the Worker from D1
  * (GET /api/admin/analytics, workers/room/analytics.ts).
  *
+ * Ranges: the last hour or 24 hours by minute, or 7/30/90 days by UTC day.
+ *
  * Fast by construction: one request per (range, bots); the last result for
- * each is kept in memory for the session, so flipping 7/30/90 back and forth
- * is instant; the server caches each for 5 minutes and Refresh asks it for a
- * fresh copy (`fresh=1`). The tab paints skeleton tiles immediately.
+ * each is kept in memory for the session, so flipping ranges back and forth
+ * is instant; the server caches day views for 5 minutes and minute views for
+ * 30 seconds, and Refresh asks it for a fresh copy (`fresh=1`). A minute view
+ * reloads itself every minute while it is open. The tab paints skeleton
+ * tiles immediately.
  *
  * Charts are plain SVG in the EloChart style (neutral ink marks, --line axis,
  * 10px tabular tick labels); the admin screen's own CSS turns those tokens
@@ -18,8 +22,30 @@ import type { AnalyticsReport, ChatSurface } from '../../../workers/room/analyti
 
 export type { AnalyticsReport };
 
+/** Day ranges (7/30/90 UTC days). */
 export const RANGES = [7, 30, 90] as const;
-export type Range = (typeof RANGES)[number];
+/** Minute ranges, as `${minutes}m`. */
+export const MINUTE_RANGES = ['60m', '1440m'] as const;
+export type Range = (typeof RANGES)[number] | (typeof MINUTE_RANGES)[number];
+/** Every range the picker offers, in order. */
+export const ALL_RANGES: readonly Range[] = [...MINUTE_RANGES, ...RANGES];
+
+export function rangeLabel(r: Range): string {
+  if (r === '60m') return 'Last hour';
+  if (r === '1440m') return '24 hours';
+  return `${r} days`;
+}
+
+export function isMinuteRange(r: Range): r is (typeof MINUTE_RANGES)[number] {
+  return typeof r === 'string';
+}
+
+function rangeQuery(r: Range): string {
+  return isMinuteRange(r) ? `minutes=${parseInt(r, 10)}` : `days=${r}`;
+}
+
+/** How often an open minute view reloads (the server caches it for 30 s). */
+export const MINUTE_AUTO_REFRESH_MS = 60_000;
 
 export const CF_WEB_ANALYTICS_URL = 'https://dash.cloudflare.com/?to=/:account/web-analytics';
 
@@ -36,7 +62,7 @@ export function __resetAnalyticsMemo(): void {
 }
 
 export async function fetchAnalytics(days: Range, bots: boolean, fresh = false): Promise<AnalyticsReport> {
-  const qs = `days=${days}&bots=${bots ? 1 : 0}${fresh ? '&fresh=1' : ''}`;
+  const qs = `${rangeQuery(days)}&bots=${bots ? 1 : 0}${fresh ? '&fresh=1' : ''}`;
   const res = await fetch(`/api/admin/analytics?${qs}`, { credentials: 'same-origin' });
   if (!res.ok) {
     let msg = `request failed (${res.status})`;
@@ -79,6 +105,13 @@ function useAnalytics(days: Range, bots: boolean) {
     if (!cached) void load(false);
   }, [days, bots, load]);
 
+  // A minute view keeps itself current while it is on screen.
+  useEffect(() => {
+    if (!isMinuteRange(days)) return;
+    const id = setInterval(() => void load(false), MINUTE_AUTO_REFRESH_MS);
+    return () => clearInterval(id);
+  }, [days, load]);
+
   return { report, loading, error, refresh: () => load(true) };
 }
 
@@ -101,8 +134,8 @@ export default function AdminAnalytics() {
       }
     >
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-        <div role="tablist" aria-label="Date range" style={{ display: 'flex', gap: 6 }}>
-          {RANGES.map((r) => (
+        <div role="tablist" aria-label="Date range" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {ALL_RANGES.map((r) => (
             <button
               key={r}
               type="button"
@@ -111,7 +144,7 @@ export default function AdminAnalytics() {
               onClick={() => setDays(r)}
               style={pillStyle(days === r)}
             >
-              {r} days
+              {rangeLabel(r)}
             </button>
           ))}
         </div>
@@ -182,8 +215,14 @@ const SURFACE_LABEL: Record<ChatSurface, string> = {
 export function AnalyticsView({ report }: { report: AnalyticsReport }) {
   const { users: u, play: p, chat: c, range } = report;
   const days = range.dayStarts;
+  const unit: Unit = range.unit ?? 'day';
+  const byMinute = unit === 'minute';
+  const per = byMinute ? 'per minute' : 'per day';
+  const trailing = range.trailing ?? 7;
+  const trailingLabel = byMinute ? `trailing ${trailing} min` : `trailing ${trailing} days`;
   const lastWau = u.wau[u.wau.length - 1] ?? 0;
-  const avgDau = days.length ? Math.round(sum(u.dau) / days.length) : 0;
+  const avg = days.length ? sum(u.dau) / days.length : 0;
+  const avgDau = byMinute ? Math.round(avg * 10) / 10 : Math.round(avg);
   const messagesPerDay = days.map((_, i) =>
     (Object.keys(c.messagesPerDay) as ChatSurface[]).reduce((a, s) => a + (c.messagesPerDay[s][i] ?? 0), 0),
   );
@@ -196,18 +235,22 @@ export function AnalyticsView({ report }: { report: AnalyticsReport }) {
           <Tile label={`Total ${who}`} value={u.total} />
           <Tile label="New sign-ups" value={u.newInRange} />
           <Tile label="Active in range" value={u.activeInRange} />
-          <Tile label="Avg DAU" value={avgDau} />
-          <Tile label="WAU (last 7 days)" value={lastWau} />
-          <Tile
-            label="D1 retention"
-            value={pct(u.retention.d1.retained, u.retention.d1.cohort)}
-            note={`${u.retention.d1.retained} of ${u.retention.d1.cohort}`}
-          />
-          <Tile
-            label="D7 retention"
-            value={pct(u.retention.d7.retained, u.retention.d7.cohort)}
-            note={`${u.retention.d7.retained} of ${u.retention.d7.cohort}`}
-          />
+          <Tile label={byMinute ? 'Avg active per minute' : 'Avg DAU'} value={avgDau} />
+          <Tile label={byMinute ? `Active (last ${trailing} min)` : 'WAU (last 7 days)'} value={lastWau} />
+          {byMinute ? null : (
+            <>
+              <Tile
+                label="D1 retention"
+                value={pct(u.retention.d1.retained, u.retention.d1.cohort)}
+                note={`${u.retention.d1.retained} of ${u.retention.d1.cohort}`}
+              />
+              <Tile
+                label="D7 retention"
+                value={pct(u.retention.d7.retained, u.retention.d7.cohort)}
+                note={`${u.retention.d7.retained} of ${u.retention.d7.cohort}`}
+              />
+            </>
+          )}
           <Tile
             label={`Terms ${u.terms.currentVersion} accepted`}
             value={pct(u.terms.current, u.terms.current + u.terms.outdated + u.terms.never)}
@@ -219,11 +262,14 @@ export function AnalyticsView({ report }: { report: AnalyticsReport }) {
             note={`${u.teamRequests.approved} approved, ${u.teamRequests.rejected} rejected; ${u.teamRequests.pendingNow} pending now`}
           />
         </TileRow>
-        <ChartCard title="Active users per day" legend={['DAU', 'WAU (trailing 7 days)']}>
-          <LineChart days={days} series={[u.dau, u.wau]} />
+        <ChartCard
+          title={`Active users ${per}`}
+          legend={byMinute ? ['Active', `Active (${trailingLabel})`] : ['DAU', `WAU (${trailingLabel})`]}
+        >
+          <LineChart days={days} unit={unit} series={[u.dau, u.wau]} />
         </ChartCard>
-        <ChartCard title="Sign-ups per day">
-          <BarChart days={days} values={u.signupsPerDay} />
+        <ChartCard title={`Sign-ups ${per}`}>
+          <BarChart days={days} unit={unit} values={u.signupsPerDay} />
         </ChartCard>
       </Section>
 
@@ -242,11 +288,11 @@ export function AnalyticsView({ report }: { report: AnalyticsReport }) {
           <Tile label="Rooms opened" value={sum(p.roomsPerDay)} note="all rooms; not split by bots" />
           <Tile label="Tournament matches" value={sum(p.tournamentMatchesPerDay)} />
         </TileRow>
-        <ChartCard title="Tossups answered per day">
-          <BarChart days={days} values={p.tossupsPerDay} />
+        <ChartCard title={`Tossups answered ${per}`}>
+          <BarChart days={days} unit={unit} values={p.tossupsPerDay} />
         </ChartCard>
-        <ChartCard title="Games per day" legend={['Quick Play', 'Rooms opened', 'Tournament matches']}>
-          <LineChart days={days} series={[p.quickPlayPerDay, p.roomsPerDay, p.tournamentMatchesPerDay]} />
+        <ChartCard title={`Games ${per}`} legend={['Quick Play', 'Rooms opened', 'Tournament matches']}>
+          <LineChart days={days} unit={unit} series={[p.quickPlayPerDay, p.roomsPerDay, p.tournamentMatchesPerDay]} />
         </ChartCard>
         {p.topCategories.length ? (
           <ChartCard title="Top categories (questions heard)">
@@ -287,11 +333,11 @@ export function AnalyticsView({ report }: { report: AnalyticsReport }) {
           <Tile label="Open reports now" value={c.openReportsNow} />
           <Tile label="Muted now" value={c.mutedNow} />
         </TileRow>
-        <ChartCard title="Messages per day">
-          <BarChart days={days} values={messagesPerDay} />
+        <ChartCard title={`Messages ${per}`}>
+          <BarChart days={days} unit={unit} values={messagesPerDay} />
         </ChartCard>
-        <ChartCard title="Reports per day" legend={['Opened', 'Resolved']}>
-          <LineChart days={days} series={[c.reportsOpenedPerDay, c.reportsResolvedPerDay]} />
+        <ChartCard title={`Reports ${per}`} legend={['Opened', 'Resolved']}>
+          <LineChart days={days} unit={unit} series={[c.reportsOpenedPerDay, c.reportsResolvedPerDay]} />
         </ChartCard>
       </Section>
 
@@ -407,9 +453,19 @@ const PAD_R = 8;
 const PAD_T = 8;
 const AXIS_H = 18;
 
-function dayLabel(ms: number): string {
+type Unit = 'day' | 'minute';
+
+/** Day buckets are UTC days (M/D); minute buckets show local clock time (HH:MM). */
+function dayLabel(ms: number, unit: Unit = 'day'): string {
   const d = new Date(ms);
+  if (unit === 'minute') {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+}
+
+function unitWord(unit: Unit, n: number): string {
+  return unit === 'minute' ? `${n} minutes` : `${n} days`;
 }
 
 function frame(max: number) {
@@ -420,7 +476,19 @@ function frame(max: number) {
   return { plotW, plotH, top, yOf };
 }
 
-function Axes({ days, top, yOf, xOf }: { days: number[]; top: number; yOf(v: number): number; xOf(i: number): number }) {
+function Axes({
+  days,
+  unit,
+  top,
+  yOf,
+  xOf,
+}: {
+  days: number[];
+  unit: Unit;
+  top: number;
+  yOf(v: number): number;
+  xOf(i: number): number;
+}) {
   const step = Math.max(1, Math.ceil(days.length / 6));
   return (
     <>
@@ -432,9 +500,15 @@ function Axes({ days, top, yOf, xOf }: { days: number[]; top: number; yOf(v: num
         0
       </text>
       {days.map((d, i) =>
-        i % step === 0 || i === days.length - 1 ? (
-          <text key={d} x={xOf(i)} y={H - 4} style={tick} textAnchor="middle">
-            {dayLabel(d)}
+        (i % step === 0 && days.length - 1 - i >= step / 2) || i === days.length - 1 ? (
+          <text
+            key={d}
+            x={i === days.length - 1 ? Math.min(xOf(i) + 12, W - 1) : xOf(i)}
+            y={H - 4}
+            style={tick}
+            textAnchor={i === days.length - 1 ? 'end' : 'middle'}
+          >
+            {dayLabel(d, unit)}
           </text>
         ) : null,
       )}
@@ -444,7 +518,7 @@ function Axes({ days, top, yOf, xOf }: { days: number[]; top: number; yOf(v: num
 
 const tick: CSSProperties = { fill: 'var(--ink-soft)', fontSize: 10, fontVariantNumeric: 'tabular-nums' };
 
-export function BarChart({ days, values }: { days: number[]; values: number[] }) {
+export function BarChart({ days, values, unit = 'day' }: { days: number[]; values: number[]; unit?: Unit }) {
   const { plotW, top, yOf } = frame(Math.max(0, ...values));
   const slot = plotW / Math.max(1, days.length);
   const xOf = (i: number) => PAD_L + slot * i + slot / 2;
@@ -454,24 +528,29 @@ export function BarChart({ days, values }: { days: number[]; values: number[] })
       viewBox={`0 0 ${W} ${H}`}
       width="100%"
       role="img"
-      aria-label={`${sum(values)} total over ${days.length} days, peak ${Math.max(0, ...values)}`}
+      aria-label={`${sum(values)} total over ${unitWord(unit, days.length)}, peak ${Math.max(0, ...values)}`}
     >
       {values.map((v, i) => (
         <rect key={i} x={xOf(i) - bw / 2} y={yOf(v)} width={bw} height={yOf(0) - yOf(v)} fill="var(--ink-soft)">
-          <title>{`${dayLabel(days[i] ?? 0)}: ${v}`}</title>
+          <title>{`${dayLabel(days[i] ?? 0, unit)}: ${v}`}</title>
         </rect>
       ))}
-      <Axes days={days} top={top} yOf={yOf} xOf={xOf} />
+      <Axes days={days} unit={unit} top={top} yOf={yOf} xOf={xOf} />
     </svg>
   );
 }
 
-export function LineChart({ days, series }: { days: number[]; series: number[][] }) {
+export function LineChart({ days, series, unit = 'day' }: { days: number[]; series: number[][]; unit?: Unit }) {
   const { plotW, top, yOf } = frame(Math.max(0, ...series.flat()));
   const xOf = (i: number) => PAD_L + (days.length <= 1 ? plotW / 2 : (plotW * i) / (days.length - 1));
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${series.length} series over ${days.length} days`}>
-      <Axes days={days} top={top} yOf={yOf} xOf={xOf} />
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      width="100%"
+      role="img"
+      aria-label={`${series.length} series over ${unitWord(unit, days.length)}`}
+    >
+      <Axes days={days} unit={unit} top={top} yOf={yOf} xOf={xOf} />
       {series.map((vals, s) => (
         <polyline
           key={s}

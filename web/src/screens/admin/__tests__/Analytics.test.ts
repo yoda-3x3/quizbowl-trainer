@@ -18,12 +18,22 @@ import AdminAnalytics, {
 const realFetch = globalThis.fetch;
 const DAY = 86_400_000;
 
-function report(days = 7, bots = false): AnalyticsReport {
+function report(days = 7, bots = false, unit: 'day' | 'minute' = 'day'): AnalyticsReport {
   const z = () => new Array<number>(days).fill(0);
-  const dayStarts = Array.from({ length: days }, (_, i) => 1_900_000_000_000 - (days - 1 - i) * DAY);
+  const step = unit === 'day' ? DAY : 60_000;
+  const dayStarts = Array.from({ length: days }, (_, i) => 1_900_000_000_000 - (days - 1 - i) * step);
   return {
     generatedAt: 1_900_000_000_000,
-    range: { days, bots, from: dayStarts[0]!, to: dayStarts[days - 1]! + DAY, dayStarts },
+    range: {
+      days: unit === 'day' ? days : 0,
+      unit,
+      bucketMs: step,
+      trailing: unit === 'day' ? 7 : 15,
+      bots,
+      from: dayStarts[0]!,
+      to: dayStarts[days - 1]! + step,
+      dayStarts,
+    },
     users: {
       total: 42,
       newInRange: 3,
@@ -67,9 +77,9 @@ describe('AdminAnalytics', () => {
     (globalThis as unknown as { fetch: unknown }).fetch = vi.fn(async () => new Response('{}'));
     const html = renderToString(createElement(AdminAnalytics));
     expect(html).toContain('Analytics');
-    expect(html).toMatch(/<button[^>]*aria-selected="true"[^>]*>7<!-- --> days<\/button>/);
-    expect(html).toContain('30<!-- --> days');
-    expect(html).toContain('90<!-- --> days');
+    expect(html).toMatch(/<button[^>]*aria-selected="true"[^>]*>7 days<\/button>/);
+    expect(html).toContain('30 days');
+    expect(html).toContain('90 days');
     expect(html).toContain('Include bots');
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('Refresh');
@@ -92,6 +102,33 @@ describe('AdminAnalytics', () => {
     (globalThis as unknown as { fetch: unknown }).fetch = spy;
     await fetchAnalytics(30, true, true);
     expect(spy).toHaveBeenCalledWith('/api/admin/analytics?days=30&bots=1&fresh=1', { credentials: 'same-origin' });
+  });
+
+  it('offers minute ranges and asks for them by minutes', async () => {
+    (globalThis as unknown as { fetch: unknown }).fetch = vi.fn(async () => new Response('{}'));
+    const html = renderToString(createElement(AdminAnalytics));
+    expect(html).toContain('Last hour');
+    expect(html).toContain('24 hours');
+    const spy = vi.fn(async () => new Response(JSON.stringify(report(60, false, 'minute'))));
+    (globalThis as unknown as { fetch: unknown }).fetch = spy;
+    await fetchAnalytics('60m', false);
+    expect(spy).toHaveBeenCalledWith('/api/admin/analytics?minutes=60&bots=0', { credentials: 'same-origin' });
+    await fetchAnalytics('1440m', true, true);
+    expect(spy).toHaveBeenCalledWith('/api/admin/analytics?minutes=1440&bots=1&fresh=1', { credentials: 'same-origin' });
+  });
+});
+
+describe('AnalyticsView by minute', () => {
+  it('labels charts per minute, shows the trailing 15-minute series and drops retention', () => {
+    const html = renderToString(createElement(AnalyticsView, { report: report(60, false, 'minute') }));
+    expect(html).toContain('Active users per minute');
+    expect(html).toContain('Tossups answered per minute');
+    expect(html).toContain('Active (last 15 min)');
+    expect(html).toContain('trailing 15 min');
+    expect(html).not.toContain('D1 retention');
+    expect(html).not.toContain('per day');
+    expect(html).toMatch(/over 60 minutes/);
+    expect(html).toMatch(/\d\d:\d\d/); // clock-time ticks
   });
 });
 

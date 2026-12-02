@@ -424,6 +424,13 @@ The first account on a fresh DB becomes admin. New accounts can't post in the lo
 
 **Admin → Analytics tab** (`src/screens/admin/Analytics.tsx`, `GET /api/admin/analytics?days=7|30|90&bots=0|1[&fresh=1]` in `workers/room/analytics.ts`, admin-only). It's computed from D1 tables that already exist. No new event log. Day buckets are UTC days. Humans only by default (`users.role != 'bot'`). "Include bots" sends `bots=1`.
 
+**By minute.** The range picker also offers **Last hour** and **24 hours** (`?minutes=60|1440` instead of `days`). Same queries and the same report shape, bucketed by minute instead of by UTC day: every `*PerDay` series and `range.dayStarts` hold one entry per bucket, and `range.unit` / `range.bucketMs` say which. Differences in a minute view:
+- The second "active" series is users active in the trailing 15 minutes (`range.trailing`), not WAU.
+- Retention is not computed (cohorts of 0) and its tiles are hidden; it is a days-after-signup measure.
+- Axis ticks show local clock time (HH:MM). Day views keep UTC M/D.
+- Cached for 30 seconds instead of 5 minutes, under its own key, and the open view reloads itself every minute.
+- `days` and `minutes` together, or any other minute count, is a 400.
+
 - **Users & growth:** total accounts; sign-ups per day; DAU and WAU (trailing 7 days); D1/D7 retention; Terms acceptance; team requests.
   - "Active" means any of these that day: a practice attempt (`stat_attempts.at`), a chat message, a Quick Play match, or a tournament attempt.
   - D1/D7 retention: of accounts that signed up in the range at least N days ago, the share active exactly N UTC days after their sign-up day.
@@ -441,7 +448,7 @@ The first account on a fresh DB becomes admin. New accounts can't post in the lo
 
 **Speed:**
 - All ~17 queries go in one `db.batch([...])` round trip. Each one filters an indexed timestamp range and groups by day in SQL. Migration `0019_analytics_indexes.sql` adds those indexes. 0017/0018 belong to other branches.
-- The finished JSON is cached in `caches.default` under a synthetic key per (days, bots) for 5 minutes. The response header `X-Analytics-Cache: hit|miss` says which. The admin check runs before the cache lookup.
+- The finished JSON is cached in `caches.default` under a synthetic key per (days, bots) for 5 minutes (per (minutes, bots) for 30 seconds). The response header `X-Analytics-Cache: hit|miss` says which. The admin check runs before the cache lookup.
 - Refresh sends `fresh=1`, which recomputes and overwrites the cache.
 - The client paints skeleton tiles at once and keeps the last result per (range, bots) in memory, so switching 7/30/90 back and forth needs no new request.
 

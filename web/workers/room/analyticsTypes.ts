@@ -16,13 +16,26 @@ export interface Retention {
 export interface AnalyticsReport {
   /** Server clock (ms) when this report was computed; cached copies keep it. */
   generatedAt: number;
-  range: { days: number; bots: boolean; from: number; to: number; dayStarts: number[] };
+  range: {
+    /** Days in range; 0 for a minute view. */
+    days: number;
+    /** Bucket unit. Every `*PerDay` series and `dayStarts` has one entry per bucket. */
+    unit: 'day' | 'minute';
+    bucketMs: number;
+    /** Buckets the `wau` series spans (7 days, or 15 minutes). */
+    trailing: number;
+    bots: boolean;
+    from: number;
+    to: number;
+    /** Start (ms) of each bucket. */
+    dayStarts: number[];
+  };
   users: {
     total: number;
     newInRange: number;
     signupsPerDay: number[];
     dau: number[];
-    /** Distinct users active in the 7 days ending on each day. */
+    /** Distinct users active in the `range.trailing` buckets ending on each one. */
     wau: number[];
     activeInRange: number;
     retention: { d1: Retention; d7: Retention };
