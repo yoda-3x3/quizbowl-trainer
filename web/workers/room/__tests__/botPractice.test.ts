@@ -166,6 +166,16 @@ describe('cron tick', () => {
     expect(maxSeen).toBe(1);
   });
 
+  it('the cap (sized for the D1 query budget) drops no session over two weeks', () => {
+    let peak = 0;
+    for (let t = 0; t < 144 * 14; t++) {
+      const now = BACKFILL_BASE + t * PRACTICE_TICK_MS + 1_000;
+      peak = Math.max(peak, botPracticeTick(ALL_BOTS, now, Infinity).length);
+    }
+    expect(peak).toBeGreaterThan(0);
+    expect(peak).toBeLessThanOrEqual(BOT_PRACTICE_MAX_PER_TICK);
+  });
+
   it('writes through ProfileStore.recordAttempts', async () => {
     const calls: Array<{ userId: number; rows: StatAttemptRow[]; now: number }> = [];
     const store = {

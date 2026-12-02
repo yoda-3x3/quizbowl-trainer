@@ -38,8 +38,12 @@ const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 /** Cron cadence (wrangler.toml `*\/10 * * * *`). */
 export const PRACTICE_TICK_MS = 10 * 60 * 1000;
-/** Hard cap on bots recording a session in one tick (D1 queries per invocation). */
-export const BOT_PRACTICE_MAX_PER_TICK = 20;
+/**
+ * Hard cap on bots recording a session in one tick. Each costs 2 D1 statements,
+ * and the rest of the cron uses ~30 of the free plan's 50 queries per
+ * invocation. The schedule peaks at 7 bots in a slot, so 8 drops nothing.
+ */
+export const BOT_PRACTICE_MAX_PER_TICK = 8;
 
 // ---------------------------------------------------------------------------
 // Hashing
