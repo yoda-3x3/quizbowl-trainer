@@ -82,6 +82,7 @@ import { USER_ID_HEADER } from './room';
 import { requireUser } from './auth';
 import { d1BotStore, ensureBotCeiling } from './botStore';
 import { simulateBotMatches } from './botActivity';
+import { recordBotPractice } from './botPractice';
 import { handleChat, type ChatDeps, type RoomChatDeleter } from './chatApi';
 import { handleChatAdmin } from './chatAdmin';
 import { ChatHub, HUB_USER_HEADER } from './chatHub';
@@ -588,6 +589,13 @@ export default {
       }
     }
     await ensureBotCeiling(env.DB);
+    // Bots also practise like players (botPractice.ts), so their profiles
+    // carry category stats, tags and recent activity the way a person's do.
+    try {
+      await recordBotPractice(d1ProfileStore(env.DB), bots, now);
+    } catch (err) {
+      console.error('bot practice failed', err);
+    }
 
     const chat = d1ChatStore(env.DB);
     try {
